@@ -9,10 +9,6 @@ on:
         required: true
         default: NSE
         options: [NSE, BSE, all]
-      master_date:
-        description: BSE Scrip Master date (DDMMYYYY); required for BSE
-        type: string
-        required: false
       start_date:
         description: First Yahoo session date (YYYY-MM-DD, inclusive)
         type: string
@@ -23,6 +19,14 @@ on:
         required: true
       symbols:
         description: Optional comma-separated NSE symbols or BSE scrip codes
+        type: string
+        required: false
+      bse_export_base64:
+        description: Optional reviewed official BSE single-scrip active Equity CSV, base64
+        type: string
+        required: false
+      bse_export_sha256:
+        description: SHA-256 of that CSV; required when supplying an export
         type: string
         required: false
 
@@ -45,10 +49,11 @@ jobs:
         exchange: ${{ fromJSON(inputs.exchange == 'all' && '["NSE","BSE"]' || format('["{0}"]', inputs.exchange)) }}
     env:
       EXCHANGE: ${{ matrix.exchange }}
-      MASTER_DATE: ${{ inputs.master_date }}
       START_DATE: ${{ inputs.start_date }}
       END_DATE: ${{ inputs.end_date }}
       SYMBOLS: ${{ inputs.symbols }}
+      BSE_EXPORT_BASE64: ${{ inputs.bse_export_base64 }}
+      BSE_EXPORT_SHA256: ${{ inputs.bse_export_sha256 }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -67,8 +72,10 @@ jobs:
         run: |
           set -euo pipefail
           args=(--exchange "$EXCHANGE" --start-date "$START_DATE" --end-date "$END_DATE" --output observed)
-          if [[ -n "$MASTER_DATE" ]]; then args+=(--master-date "$MASTER_DATE"); fi
           if [[ -n "$SYMBOLS" ]]; then args+=(--symbols "$SYMBOLS"); fi
+          if [[ "$EXCHANGE" == BSE && ( -n "$BSE_EXPORT_BASE64" || -n "$BSE_EXPORT_SHA256" ) ]]; then
+            args+=(--bse-runner-export)
+          fi
           python3 scripts/backup_yahoo_equity.py "${args[@]}"
       - name: Store Yahoo EOD package
         if: always() && hashFiles('observed/receipt.json') != ''
