@@ -1,0 +1,119 @@
+name: NSE and BSE EOD backup samples
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: backup-equity-eod-sample
+  cancel-in-progress: false
+
+jobs:
+  equity-eod:
+    name: ${{ matrix.exchange }} EOD
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    strategy:
+      fail-fast: false
+      matrix:
+        exchange: [NSE, BSE]
+    env:
+      EXCHANGE: ${{ matrix.exchange }}
+    steps:
+      - name: Build a synthetic exchange report
+        run: |
+          mkdir synthetic
+          python3 - <<'PY'
+          import csv
+          import os
+
+          exchange = os.environ["EXCHANGE"]
+          fields = (
+              "TradDt BizDt Sgmt Src FinInstrmTp FinInstrmId ISIN TckrSymb SctySrs XpryDt "
+              "FininstrmActlXpryDt StrkPric OptnTp FinInstrmNm OpnPric HghPric LwPric ClsPric "
+              "LastPric PrvsClsgPric UndrlygPric SttlmPric OpnIntrst ChngInOpnIntrst TtlTradgVol "
+              "TtlTrfVal TtlNbOfTxsExctd SsnId NewBrdLotQty Rmks Rsvd1 Rsvd2 Rsvd3 Rsvd4"
+          ).split()
+          with open("synthetic/bhavcopy.csv", "w", newline="") as target:
+              writer = csv.DictWriter(target, fields)
+              writer.writeheader()
+              writer.writerow(dict(
+                  TradDt="2024-09-02", BizDt="2024-09-02", Sgmt="CM", Src=exchange,
+                  FinInstrmTp="STK", FinInstrmId="500010", TckrSymb="FIXTURE",
+                  SctySrs="EQ" if exchange == "NSE" else "", SsnId="S1",
+                  OpnPric="100", HghPric="102", LwPric="98", ClsPric="101", TtlTradgVol="50",
+              ))
+          PY
+          (cd synthetic && sha256sum bhavcopy.csv >SHA256SUMS)
+      - name: Store the synthetic downstream test sample
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ matrix.exchange }}-eod-synthetic
+          path: synthetic/
+          if-no-files-found: error
+          retention-days: 30
+      - name: Fetch and validate one official dated report
+        shell: bash
+        run: |
+          mkdir observed
+          export DAY=2026-11-19
+          case "$EXCHANGE" in
+            NSE)
+              export SOURCE_URL=https://nsearchives.nseindia.com/content/cm/BhavCopy_NSE_CM_0_0_0_20261119_F_0000.csv.zip
+              export RAW=observed/bhavcopy.zip
+              ;;
+            BSE)
+              export SOURCE_URL=https://www.bseindia.com/download/BhavCopy/Equity/BhavCopy_BSE_CM_0_0_0_20261119_F_0000.CSV
+              export RAW=observed/bhavcopy.csv
+              ;;
+            *) exit 2 ;;
+          esac
+          curl --fail --silent --show-error --proto '=https' --max-filesize 4194304 \
+            --connect-timeout 10 --max-time 35 --output "$RAW" "$SOURCE_URL"
+          python3 - <<'PY'
+          import csv
+          import hashlib
+          import io
+          import json
+          import os
+          from datetime import datetime, timezone
+          from pathlib import Path
+          from zipfile import ZipFile
+
+          raw = Path(os.environ["RAW"]).read_bytes()
+          if not 0 < len(raw) <= 4 * 1024 * 1024:
+              raise SystemExit("Report outside sample bounds")
+          exchange, day = os.environ["EXCHANGE"], os.environ["DAY"]
+          content = raw
+          if exchange == "NSE":
+              with ZipFile(io.BytesIO(raw)) as archive:
+                  entries = archive.infolist()
+                  if len(entries) != 1 or entries[0].file_size > 8 * 1024 * 1024:
+                      raise SystemExit("Unexpected report archive")
+                  with archive.open(entries[0]) as entry:
+                      content = entry.read(8 * 1024 * 1024 + 1)
+                  if len(content) > 8 * 1024 * 1024:
+                      raise SystemExit("Expanded report outside sample bounds")
+          reader = csv.DictReader(io.StringIO(content.decode("utf-8-sig")))
+          if not {"TradDt", "Src", "FinInstrmId", "ClsPric"} <= set(reader.fieldnames or ()):
+              raise SystemExit("Unrecognized bhavcopy header")
+          rows = sum(row["TradDt"] == day and row["Src"] == exchange for row in reader)
+          if not rows:
+              raise SystemExit("No bhavcopy rows matching source and session")
+          receipt = {
+              "source": os.environ["SOURCE_URL"], "exchange": exchange, "session": day,
+              "retrieved_at": datetime.now(timezone.utc).isoformat(),
+              "bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest(),
+              "session_rows": rows, "coverage": "unknown",
+          }
+          Path("observed/receipt.json").write_text(json.dumps(receipt) + "\n")
+          print(json.dumps(receipt))
+          PY
+      - name: Store the official report as sample evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ matrix.exchange }}-eod-observed
+          path: observed/
+          if-no-files-found: error
+          retention-days: 30
