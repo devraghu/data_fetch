@@ -21,10 +21,14 @@ and retains the original CSV, company, group, and ISIN. The runner fetches
 Yahoo chart data sequentially for the requested subset or current universe. Date windows
 are inclusive-start/exclusive-end and capped at 30 calendar days.
 
-Direct BSE export access and Yahoo BSE history are unqualified. A local
-single-scrip probe can explicitly supply `--exchange BSE --symbols <code>`
-and `--bse-master-file <Equity.csv>` using the active Equity export downloaded from
-BSE's List of Securities page. The receipt identifies browser-export input.
+Direct scripted BSE export access is unqualified. For a bounded backup, use
+BSE's List of Securities page to download the active Equity CSV for one
+security code. Dispatch `exchange=BSE` with that code in `symbols`, the
+base64-encoded original CSV in `bse_export_base64`, and its lowercase SHA-256
+in `bse_export_sha256`. For a local run, pass `--exchange BSE --symbols <code>`
+and `--bse-master-file <Equity.csv>`. Both are explicit browser-export inputs;
+the collector does not switch to them after a failed direct request. Yahoo
+history varies by ticker and the receipt leaves coverage unknown.
 
 Packages retain raw Yahoo response bytes, provider-reported OHLC, `Adj Close`,
 dividends and splits separately, per-ticker outcomes, hashes and a receipt.
