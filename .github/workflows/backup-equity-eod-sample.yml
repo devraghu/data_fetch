@@ -76,8 +76,122 @@ jobs:
               ;;
             *) exit 2 ;;
           esac
-          curl --fail --silent --show-error --http1.1 --proto '=https' --max-filesize 4194304 \
-            --connect-timeout 10 --max-time 35 --output "$RAW" "$SOURCE_URL"
+          if [ "$EXCHANGE" = NSE ]; then
+            python3 -m pip install --disable-pip-version-check --no-input --quiet \
+              --target "$RUNNER_TEMP/nse-requests" requests==2.32.5
+            PYTHONPATH="$RUNNER_TEMP/nse-requests" python3 - <<'PY'
+          import hashlib
+          import os
+          import re
+          import time
+          from pathlib import Path
+          from urllib.parse import urlsplit
+
+          import requests
+          from urllib3.exceptions import TimeoutError as Urllib3TimeoutError
+
+          url = os.environ["SOURCE_URL"]
+          target = urlsplit(url)
+          if (
+              target.scheme != "https"
+              or target.netloc != "nsearchives.nseindia.com"
+              or target.path != (
+                  "/content/cm/BhavCopy_NSE_CM_0_0_0_"
+                  + os.environ["DAY"].replace("-", "")
+                  + "_F_0000.csv.zip"
+              )
+              or target.query
+              or target.fragment
+          ):
+              raise SystemExit("UNTRUSTED_NSE_ARCHIVE_URL")
+
+          limit = 4 * 1024 * 1024
+          deadline = time.monotonic() + 45
+          output = Path(os.environ["RAW"])
+          partial = Path(str(output) + ".partial")
+          session = requests.Session()
+          session.trust_env = False
+          session.auth = None
+          session.verify = True
+          session.cert = None
+          session.proxies.clear()
+          session.headers.clear()
+          session.cookies.clear()
+          headers = {
+              "Accept": (
+                  "text/html,application/xhtml+xml,application/xml;q=0.9,"
+                  "image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.9"
+              ),
+              "Accept-Encoding": "identity",
+              "User-Agent": (
+                  "Mozilla/5.0 (Windows NT 11.0; Win64; x64) AppleWebKit/537.36 "
+                  "(KHTML, like Gecko) Chrome/134.0.6998.166 Safari/537.36"
+              ),
+              "Sec-CH-UA": (
+                  '"Google Chrome";v="134", "Chromium";v="134", "Not?A_Brand";v="99"'
+              ),
+              "Sec-CH-UA-Mobile": "?0",
+              "Sec-CH-UA-Platform": '"Windows"',
+              "DNT": "1",
+          }
+          try:
+              with session.get(
+                  url,
+                  headers=headers,
+                  timeout=(10, 10),
+                  allow_redirects=False,
+                  stream=True,
+              ) as response:
+                  if response.status_code != 200:
+                      raise SystemExit(f"NSE_ARCHIVE_HTTP_{response.status_code}")
+                  content_type = (response.headers.get("Content-Type") or "").split(";", 1)[0]
+                  if content_type.strip().lower() != "application/zip":
+                      raise SystemExit("NSE_ARCHIVE_CONTENT_TYPE")
+                  if response.headers.get("Content-Encoding") not in (None, "identity"):
+                      raise SystemExit("NSE_ARCHIVE_CONTENT_ENCODING")
+                  declared = response.headers.get("Content-Length")
+                  if declared is not None and (
+                      re.fullmatch(r"[0-9]{1,12}", declared) is None
+                      or not 0 < int(declared) <= limit
+                  ):
+                      raise SystemExit("NSE_ARCHIVE_CONTENT_LENGTH")
+                  total = 0
+                  digest = hashlib.sha256()
+                  with partial.open("wb") as sink:
+                      while True:
+                          if time.monotonic() >= deadline:
+                              raise SystemExit("NSE_ARCHIVE_TIMEOUT")
+                          chunk = response.raw.read1(
+                              min(64 * 1024, limit - total + 1),
+                              decode_content=False,
+                          )
+                          if time.monotonic() >= deadline:
+                              raise SystemExit("NSE_ARCHIVE_TIMEOUT")
+                          if not chunk:
+                              break
+                          total += len(chunk)
+                          if total > limit:
+                              raise SystemExit("NSE_ARCHIVE_TOO_LARGE")
+                          sink.write(chunk)
+                          digest.update(chunk)
+                  if total == 0 or (declared is not None and total != int(declared)):
+                      raise SystemExit("NSE_ARCHIVE_LENGTH_MISMATCH")
+                  partial.replace(output)
+                  print(f"NSE archive bytes={total} sha256={digest.hexdigest()}")
+          except (requests.exceptions.Timeout, Urllib3TimeoutError, TimeoutError):
+              raise SystemExit("NSE_ARCHIVE_TIMEOUT") from None
+          except requests.exceptions.RequestException:
+              raise SystemExit("NSE_ARCHIVE_TRANSPORT_FAILURE") from None
+          except Exception:
+              raise SystemExit("NSE_ARCHIVE_TRANSPORT_FAILURE") from None
+          finally:
+              session.close()
+              partial.unlink(missing_ok=True)
+          PY
+          else
+            curl --fail --silent --show-error --http1.1 --proto '=https' --max-filesize 4194304 \
+              --connect-timeout 10 --max-time 35 --output "$RAW" "$SOURCE_URL"
+          fi
           python3 - <<'PY'
           import csv
           import hashlib
