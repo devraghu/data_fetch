@@ -24,6 +24,14 @@ class Source(NamedTuple):
     format: str = "csv"
     body: bytes | None = None
     referer: str | None = None
+    user_agent: str | None = None
+
+
+NSE_ACTIONS_BROWSER_UA = (
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) "
+    "Chrome/133.0.0.0 Safari/537.36"
+)
 
 
 SOURCES = {
@@ -68,6 +76,8 @@ SOURCES = {
         "exDate",
         "19-Nov-2026",
         format="json",
+        referer="https://www.nseindia.in/",
+        user_agent=NSE_ACTIONS_BROWSER_UA,
     ),
     "bse-corporate-actions": Source(
         "BSE Ltd.",
@@ -178,6 +188,8 @@ def fetch(source: Source) -> bytes:
     }
     if source.referer:
         headers["Referer"] = source.referer
+    if source.user_agent:
+        headers["User-Agent"] = source.user_agent
     if source.body:
         headers.update(
             {
