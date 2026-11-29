@@ -2,6 +2,13 @@ name: NSE and BSE EOD backup samples
 
 on:
   workflow_dispatch:
+    inputs:
+      exchange:
+        description: Exchange to sample
+        type: choice
+        required: true
+        default: all
+        options: [all, NSE, BSE]
 
 permissions: {}
 
@@ -17,7 +24,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        exchange: [NSE, BSE]
+        exchange: ${{ fromJSON(inputs.exchange == 'all' && '["NSE","BSE"]' || format('["{0}"]', inputs.exchange)) }}
     env:
       EXCHANGE: ${{ matrix.exchange }}
     steps:
@@ -69,7 +76,7 @@ jobs:
               ;;
             *) exit 2 ;;
           esac
-          curl --fail --silent --show-error --proto '=https' --max-filesize 4194304 \
+          curl --fail --silent --show-error --http1.1 --proto '=https' --max-filesize 4194304 \
             --connect-timeout 10 --max-time 35 --output "$RAW" "$SOURCE_URL"
           python3 - <<'PY'
           import csv
