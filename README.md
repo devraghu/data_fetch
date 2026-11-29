@@ -13,12 +13,18 @@ These bounded artifacts are evidence samples, not production database packages.
 ### Yahoo Finance NSE/BSE EOD runner
 
 `backup-yahoo-equity-eod.yml` is manual-only; it has no schedule or write
-permission. It uses NSE's official `EQUITY_L.csv` and the dated official BSE
-`BSE_EQ_SCRIP_DDMMYYYY.csv` master, retaining the original master bytes and a
-normalized universe with symbol/code, company, series when supplied, ISIN and
-listing date when supplied. It fetches Yahoo chart data sequentially for a
-requested ticker subset or the selected current master universe. Date windows
+permission. It uses NSE's official `EQUITY_L.csv` or BSE's official
+List of Securities Equity CSV. BSE selection is by `Security Code`; the
+Yahoo `.BO` ticker is derived from BSE's separate `Security Id` and checked
+against the Yahoo chart metadata. The receipt labels BSE's undated export
+and retains the original CSV, company, group, and ISIN. The runner fetches
+Yahoo chart data sequentially for the requested subset or current universe. Date windows
 are inclusive-start/exclusive-end and capped at 30 calendar days.
+
+Direct BSE export access and Yahoo BSE history are unqualified. A local
+single-scrip probe can explicitly supply `--exchange BSE --symbols <code>`
+and `--bse-master-file <Equity.csv>` using the active Equity export downloaded from
+BSE's List of Securities page. The receipt identifies browser-export input.
 
 Packages retain raw Yahoo response bytes, provider-reported OHLC, `Adj Close`,
 dividends and splits separately, per-ticker outcomes, hashes and a receipt.

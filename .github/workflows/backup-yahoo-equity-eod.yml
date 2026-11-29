@@ -9,10 +9,6 @@ on:
         required: true
         default: NSE
         options: [NSE, BSE, all]
-      master_date:
-        description: BSE Scrip Master date (DDMMYYYY); required for BSE
-        type: string
-        required: false
       start_date:
         description: First Yahoo session date (YYYY-MM-DD, inclusive)
         type: string
@@ -45,7 +41,6 @@ jobs:
         exchange: ${{ fromJSON(inputs.exchange == 'all' && '["NSE","BSE"]' || format('["{0}"]', inputs.exchange)) }}
     env:
       EXCHANGE: ${{ matrix.exchange }}
-      MASTER_DATE: ${{ inputs.master_date }}
       START_DATE: ${{ inputs.start_date }}
       END_DATE: ${{ inputs.end_date }}
       SYMBOLS: ${{ inputs.symbols }}
@@ -67,7 +62,6 @@ jobs:
         run: |
           set -euo pipefail
           args=(--exchange "$EXCHANGE" --start-date "$START_DATE" --end-date "$END_DATE" --output observed)
-          if [[ -n "$MASTER_DATE" ]]; then args+=(--master-date "$MASTER_DATE"); fi
           if [[ -n "$SYMBOLS" ]]; then args+=(--symbols "$SYMBOLS"); fi
           python3 scripts/backup_yahoo_equity.py "${args[@]}"
       - name: Store Yahoo EOD package

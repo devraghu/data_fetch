@@ -22,7 +22,10 @@ from typing import Callable
 from zoneinfo import ZoneInfo
 
 NSE_MASTER_URL = "https://archives.nseindia.com/content/equities/EQUITY_L.csv"
-BSE_MASTER_URL = "https://www.bseindia.com/download/BhavCopy/Equity/" "BSE_EQ_SCRIP_{date}.csv"
+BSE_MASTER_URL = (
+    "https://api.bseindia.com/BseIndiaAPI/api/LitsOfScripCSVDownload/w"
+    "?Group=&Scripcode=&segment=Equity&status="
+)
 YAHOO_CHART_URL = "https://query1.finance.yahoo.com/v8/finance/chart/{ticker}"
 
 MAX_MASTER_BYTES = 64 * 1024 * 1024
@@ -112,6 +115,7 @@ class MasterColumns:
     series: str | None
     isin: str | None
     listing_date: str | None
+    security_id: str | None = None
 
 
 @dataclass
@@ -160,9 +164,9 @@ def _ticker_for(exchange: str, symbol: str) -> tuple[str, str]:
             return f"{symbol.upper()}.NS", ""
         return "", "NSE_SYMBOL_UNMAPPED"
     if exchange == "BSE":
-        if re.fullmatch(r"[0-9]{1,12}", symbol):
-            return f"{symbol}.BO", ""
-        return "", "BSE_SCRIP_CODE_UNMAPPED"
+        if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9&._-]{0,63}", symbol):
+            return f"{symbol.upper()}.BO", ""
+        return "", "BSE_SECURITY_ID_UNMAPPED"
     raise CollectionError("EXCHANGE_UNSUPPORTED")
 
 
@@ -187,17 +191,14 @@ def _master_columns(exchange: str, headers: dict[str, str]) -> MasterColumns:
         )
     if exchange == "BSE":
         return MasterColumns(
-            symbol=source_column(
-                headers,
-                ("scripcd", "scripcode", "securitycode", "scode", "sccode"),
-                True,
-            ),
+            symbol=source_column(headers, ("securitycode",), True),
             company_name=source_column(
-                headers, ("scripname", "securityname", "companyname", "name"), True
+                headers, ("issuername",) if "issuername" in headers else ("securityname",), True
             ),
-            series=source_column(headers, ("series", "scripseries"), False),
-            isin=source_column(headers, ("isin", "isincode", "isinnumber", "isinno"), True),
-            listing_date=source_column(headers, ("dateoflisting", "listingdate"), False),
+            series=source_column(headers, ("group",), True),
+            isin=source_column(headers, ("isinno",), True),
+            listing_date=None,
+            security_id=source_column(headers, ("securityid",), True),
         )
     raise CollectionError("EXCHANGE_UNSUPPORTED")
 
@@ -209,15 +210,23 @@ def _master_listing(
     columns: MasterColumns,
 ) -> MasterListing | None:
     if None in row:
-        raise CollectionError("MASTER_ROW_WIDTH")
+        extra = row[None]
+        if exchange != "BSE" or not isinstance(extra, list) or any(extra):
+            raise CollectionError("MASTER_ROW_WIDTH")
+        row = {key: value for key, value in row.items() if key is not None}
     values = {str(key): (value or "").strip() for key, value in row.items()}
     if not any(values.values()):
         return None
     symbol = _column_value(values, columns.symbol)
-    if symbol:
-        ticker, reason = _ticker_for(exchange, symbol)
-    else:
+    if not symbol:
         ticker, reason = "", "MASTER_SYMBOL_MISSING"
+    elif exchange == "BSE":
+        if re.fullmatch(r"[0-9]{1,12}", symbol):
+            ticker, reason = _ticker_for(exchange, _column_value(values, columns.security_id))
+        else:
+            ticker, reason = "", "BSE_SCRIP_CODE_UNMAPPED"
+    else:
+        ticker, reason = _ticker_for(exchange, symbol)
     return MasterListing(
         exchange=exchange,
         source_row=source_row,
@@ -300,25 +309,14 @@ def parse_dates(start_text: str, end_text: str) -> tuple[date, date]:
     return start, end
 
 
-def validate_master_date(value: str | None, exchange: str) -> str | None:
-    if exchange == "NSE":
-        return None
-    if not value or not re.fullmatch(r"[0-9]{8}", value):
-        raise CollectionError("BSE_MASTER_DATE_REQUIRED")
-    try:
-        parsed = datetime.strptime(value, "%d%m%Y").date()
-    except ValueError:
-        raise CollectionError("BSE_MASTER_DATE_INVALID") from None
-    if parsed > datetime.now(MARKET_TZ).date():
-        raise CollectionError("BSE_MASTER_DATE_FUTURE")
-    return value
-
-
-def source_master_url(exchange: str, master_date: str | None) -> str:
+def source_master_url(exchange: str, symbols: str | None = None) -> str:
     if exchange == "NSE":
         return NSE_MASTER_URL
-    if exchange == "BSE" and master_date:
-        return BSE_MASTER_URL.format(date=master_date)
+    if exchange == "BSE":
+        code = (symbols or "").strip()
+        if re.fullmatch(r"[0-9]{1,12}", code):
+            return BSE_MASTER_URL.replace("Scripcode=&", f"Scripcode={code}&") + "Active"
+        return BSE_MASTER_URL
     raise CollectionError("MASTER_SOURCE_INVALID")
 
 
@@ -473,7 +471,7 @@ def _event_date(value: str) -> date:
         raise CollectionError("YAHOO_EVENT_DATE_INVALID") from None
 
 
-def _chart_result(raw: bytes) -> tuple[dict, str]:
+def _chart_result(raw: bytes, ticker: str) -> tuple[dict, str]:
     try:
         payload = json.loads(raw)
     except (UnicodeDecodeError, json.JSONDecodeError):
@@ -490,6 +488,11 @@ def _chart_result(raw: bytes) -> tuple[dict, str]:
         raise CollectionError("YAHOO_META_SHAPE_INVALID")
     if meta.get("currency") != "INR":
         raise CollectionError("YAHOO_CURRENCY_UNEXPECTED")
+    symbol = meta.get("symbol")
+    if (symbol is not None and symbol != ticker) or (
+        ticker.endswith(".BO") and (symbol != ticker or meta.get("exchangeName") != "BSE")
+    ):
+        raise CollectionError("YAHOO_LISTING_MISMATCH")
     return result, meta["currency"]
 
 
@@ -604,7 +607,7 @@ def _chart_rows(
 def parse_chart_response(
     raw: bytes, ticker: str, start: date, end: date, response_sha256: str
 ) -> tuple[list[dict[str, object]], int]:
-    result, currency = _chart_result(raw)
+    result, currency = _chart_result(raw, ticker)
     timestamps, arrays, adjusted_values = _chart_arrays(result)
     dividends, splits = _chart_actions(result)
     return _chart_rows(
@@ -854,11 +857,11 @@ def collect(
     exchange: str,
     raw_master: bytes,
     master_url: str,
-    master_date: str | None,
     start: date,
     end: date,
     output: Path,
     symbols: str | None = None,
+    master_delivery: str = "https",
     chart_fetcher: Callable[[str, date, date], bytes] = fetch_yahoo_chart,
     sleeper: Callable[[float], None] = time.sleep,
 ) -> dict[str, object]:
@@ -930,8 +933,13 @@ def collect(
         ],
         "exchange": exchange,
         "master_source_url": master_url,
-        "master_snapshot_date": master_date or "unknown",
-        "master_retrieved_at": datetime.now(MARKET_TZ).isoformat(),
+        "master_delivery": master_delivery,
+        "master_snapshot_label": (
+            "undated_filtered_export" if exchange == "BSE" else "source_date_unreported"
+        ),
+        "master_retrieved_at": (
+            datetime.now(MARKET_TZ).isoformat() if master_delivery == "https" else None
+        ),
         "master_bytes": len(raw_master),
         "master_sha256": hashlib.sha256(raw_master).hexdigest(),
         "requested_start": start.isoformat(),
@@ -963,7 +971,7 @@ def collect(
     return receipt
 
 
-def _synthetic_chart() -> bytes:
+def _synthetic_chart(ticker: str | None = None) -> bytes:
     start = int(datetime(2024, 10, 23, tzinfo=MARKET_TZ).timestamp())
     next_day = int(datetime(2024, 10, 24, tzinfo=MARKET_TZ).timestamp())
     next_day_2 = int(datetime(2024, 10, 25, tzinfo=MARKET_TZ).timestamp())
@@ -973,7 +981,11 @@ def _synthetic_chart() -> bytes:
             "chart": {
                 "result": [
                     {
-                        "meta": {"currency": "INR"},
+                        "meta": {
+                            "currency": "INR",
+                            "symbol": ticker,
+                            "exchangeName": "BSE" if ticker and ticker.endswith(".BO") else "NSI",
+                        },
                         "timestamp": [start, next_day, next_day_2, next_day_3],
                         "indicators": {
                             "quote": [
@@ -1014,21 +1026,22 @@ def create_synthetic_package(output: Path, exchange: str = "NSE") -> dict[str, o
         )
     elif exchange == "BSE":
         raw_master = (
-            b"SCRIP_CD,Scrip_Name,Scrip_Group,ISIN_CODE,LISTING_DATE\n"
-            b"500001,Fixture Industries Ltd,A,INE000A01000,01-Jan-2000\n"
+            b"Security Code,Issuer Name,Security Id,Security Name,Status,Group,Face Value,"
+            b"ISIN No,Instrument\n"
+            b"500001,Fixture Industries Ltd,FIXTURE,Fixture Industries Ltd,Active,A ,10.00,"
+            b"INE000A01000,Equity,,,,,\n"
         )
     else:
         raise CollectionError("EXCHANGE_UNSUPPORTED")
-    master_url = NSE_MASTER_URL if exchange == "NSE" else BSE_MASTER_URL.format(date="19112026")
+    master_url = source_master_url(exchange)
     return collect(
         exchange=exchange,
         raw_master=raw_master,
         master_url=master_url,
-        master_date=None if exchange == "NSE" else "19112026",
         start=date(2024, 10, 23),
         end=date(2024, 10, 29),
         output=output,
-        chart_fetcher=lambda _ticker, _start, _end: _synthetic_chart(),
+        chart_fetcher=lambda ticker, _start, _end: _synthetic_chart(ticker),
         sleeper=lambda _seconds: None,
     )
 
@@ -1036,10 +1049,12 @@ def create_synthetic_package(output: Path, exchange: str = "NSE") -> dict[str, o
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exchange", choices=("NSE", "BSE"), required=False)
-    parser.add_argument("--master-date", help="BSE Scrip Master date in DDMMYYYY")
     parser.add_argument("--start-date")
     parser.add_argument("--end-date", help="Exclusive end date")
     parser.add_argument("--symbols", help="Comma-separated exact master symbols/codes")
+    parser.add_argument(
+        "--bse-master-file", type=Path, help="Local official BSE CSV export for one active scrip"
+    )
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--synthetic", action="store_true")
     args = parser.parse_args()
@@ -1052,25 +1067,47 @@ def main() -> None:
         else:
             if args.exchange is None or not args.start_date or not args.end_date:
                 raise CollectionError("REQUIRED_INPUT_MISSING")
-            master_date = validate_master_date(args.master_date, args.exchange)
             start, end = parse_dates(args.start_date, args.end_date)
-            master_url = source_master_url(args.exchange, master_date)
-            raw_master = fetch_bounded(master_url, MAX_MASTER_BYTES)
+            master_url = source_master_url(args.exchange, args.symbols)
+            if args.bse_master_file is None:
+                raw_master = fetch_bounded(master_url, MAX_MASTER_BYTES)
+            else:
+                raw_master = read_bse_master_export(
+                    args.exchange, args.symbols, args.bse_master_file
+                )
             receipt = collect(
                 exchange=args.exchange,
                 raw_master=raw_master,
                 master_url=master_url,
-                master_date=master_date,
                 start=start,
                 end=end,
                 output=args.output,
                 symbols=args.symbols,
+                master_delivery="local_browser_export" if args.bse_master_file else "https",
             )
         print(json.dumps(receipt, sort_keys=True))
         if receipt["outcome"] != "success":
             raise SystemExit(3)
     except CollectionError as error:
         raise SystemExit(error.code) from None
+
+
+def read_bse_master_export(exchange: str, symbols: str | None, path: Path) -> bytes:
+    code = (symbols or "").strip()
+    if exchange != "BSE" or not re.fullmatch(r"[0-9]{1,12}", code):
+        raise CollectionError("BSE_EXPORT_SINGLE_CODE_REQUIRED")
+    try:
+        with path.open("rb") as file:
+            raw = file.read(MAX_MASTER_BYTES + 1)
+    except OSError:
+        raise CollectionError("BSE_EXPORT_UNREADABLE") from None
+    listings = parse_master(raw, exchange)
+    if len(listings) != 1 or listings[0].symbol != code:
+        raise CollectionError("BSE_EXPORT_CODE_MISMATCH")
+    fields = {normalized_header(key): value for key, value in listings[0].source_fields.items()}
+    if fields.get("status") != "Active" or fields.get("instrument") != "Equity":
+        raise CollectionError("BSE_EXPORT_SCOPE_MISMATCH")
+    return raw
 
 
 if __name__ == "__main__":
