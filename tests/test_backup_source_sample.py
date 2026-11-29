@@ -10,6 +10,7 @@ DEFINITIONS = run_path(str(Path(__file__).resolve().parents[1] / "scripts/backup
 SOURCES = DEFINITIONS["SOURCES"]
 inspect_csv = DEFINITIONS["inspect_csv"]
 inspect_sample = DEFINITIONS["inspect_sample"]
+fetch = DEFINITIONS["fetch"]
 
 
 @pytest.mark.parametrize(
@@ -62,3 +63,23 @@ def test_amfi_workbook_requires_the_xlsx_container():
         workbook.writestr("[Content_Types].xml", "")
         workbook.writestr("xl/workbook.xml", "")
     assert inspect_sample(data.getvalue(), source) is None
+
+
+def test_nse_actions_sample_fetch_uses_fixed_browser_headers(monkeypatch):
+    source = SOURCES["nse-corporate-actions"]
+    raw = b"[]"
+
+    class Opener:
+        def open(self, request, timeout):
+            headers = {key.lower(): value for key, value in request.header_items()}
+            assert headers["accept-encoding"] == "identity"
+            assert headers["referer"] == "https://www.nseindia.in/"
+            assert headers["user-agent"].startswith("Mozilla/5.0 ")
+            assert timeout == 20
+            response = BytesIO(raw)
+            response.status = 200
+            response.headers = {}
+            return response
+
+    monkeypatch.setattr("urllib.request.build_opener", lambda *_args: Opener())
+    assert fetch(source) == raw
