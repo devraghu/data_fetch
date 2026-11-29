@@ -1,0 +1,51 @@
+name: Independent public-source backup samples
+
+on:
+  workflow_dispatch:
+    inputs:
+      source:
+        description: Source to sample
+        type: choice
+        required: true
+        default: all
+        options:
+          - all
+          - amfi-scheme-master
+          - nse-equity-master
+          - nse-index-close
+          - tigzig-fpi-daily
+
+permissions:
+  contents: read
+
+jobs:
+  backup:
+    name: ${{ matrix.source }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        source: >-
+          ${{ fromJSON(inputs.source == 'all'
+          && '["amfi-scheme-master","nse-equity-master","nse-index-close","tigzig-fpi-daily"]'
+          || format('["{0}"]', inputs.source)) }}
+    concurrency:
+      group: backup-sample-${{ matrix.source }}
+      cancel-in-progress: false
+    env:
+      SOURCE: ${{ matrix.source }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Fetch and validate one source snapshot
+        run: python3 scripts/backup_source_sample.py "$SOURCE" observed
+      - name: Store raw source bytes and receipt
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ matrix.source }}-observed
+          path: observed/
+          if-no-files-found: error
+          retention-days: 30

@@ -1,1 +1,21 @@
 Read docs in docs/README.md
+
+### Independent public-source backup samples
+
+The manual sample workflow stores separate raw artifacts for the AMFI scheme
+master (Association of Mutual Funds in India), NSE equity master and index
+closes (National Stock Exchange of India), and Tigzig's daily FPI distribution
+(NSDL FPI Monitor). The operator confirms redistribution rights for the NSE
+sources. Retain original provider attribution and source URLs from the receipt.
+These bounded artifacts are evidence samples, not production database packages.
+
+### Tigzig/NSDL FPI data permission
+
+The ArthikaMF operator confirms permission to download and retain the
+Tigzig-distributed, NSDL-derived FPI data for local use and to publish the
+source data and normalized observations in the public
+`devraghu/data_fetch` and `devraghu/indian-market-historical-data` repositories.
+Attribute Tigzig's distribution and NSDL FPI Monitor as the underlying source.
+This notice records the operator's permission for those uses; it is not a
+general license grant to downstream users or a license for this repository's
+code.
