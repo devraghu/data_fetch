@@ -21,6 +21,14 @@ on:
         description: Optional comma-separated NSE symbols or BSE scrip codes
         type: string
         required: false
+      bse_export_base64:
+        description: Optional reviewed official BSE single-scrip active Equity CSV, base64
+        type: string
+        required: false
+      bse_export_sha256:
+        description: SHA-256 of that CSV; required when supplying an export
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -44,6 +52,8 @@ jobs:
       START_DATE: ${{ inputs.start_date }}
       END_DATE: ${{ inputs.end_date }}
       SYMBOLS: ${{ inputs.symbols }}
+      BSE_EXPORT_BASE64: ${{ inputs.bse_export_base64 }}
+      BSE_EXPORT_SHA256: ${{ inputs.bse_export_sha256 }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -63,6 +73,9 @@ jobs:
           set -euo pipefail
           args=(--exchange "$EXCHANGE" --start-date "$START_DATE" --end-date "$END_DATE" --output observed)
           if [[ -n "$SYMBOLS" ]]; then args+=(--symbols "$SYMBOLS"); fi
+          if [[ "$EXCHANGE" == BSE && ( -n "$BSE_EXPORT_BASE64" || -n "$BSE_EXPORT_SHA256" ) ]]; then
+            args+=(--bse-runner-export)
+          fi
           python3 scripts/backup_yahoo_equity.py "${args[@]}"
       - name: Store Yahoo EOD package
         if: always() && hashFiles('observed/receipt.json') != ''

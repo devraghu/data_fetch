@@ -1,3 +1,4 @@
+import base64
 import csv
 import gzip
 import hashlib
@@ -37,7 +38,7 @@ def test_nse_master_preserves_listing_identity_fields():
     ]
 
 
-def test_bse_security_list_maps_code_and_preserves_source_fields(tmp_path):
+def test_bse_security_list_maps_code_and_preserves_source_fields(tmp_path, monkeypatch):
     raw = (
         b"Security Code,Issuer Name,Security Id,Security Name,Status,Group,Face Value,"
         b"ISIN No,Instrument\n"
@@ -57,6 +58,13 @@ def test_bse_security_list_maps_code_and_preserves_source_fields(tmp_path):
     path.write_bytes(raw)
     read_export = DEFINITIONS["read_bse_master_export"]
     assert read_export("BSE", "500325", path) == raw
+    read_runner_export = DEFINITIONS["read_bse_runner_export"]
+    monkeypatch.setenv("BSE_EXPORT_BASE64", base64.b64encode(raw).decode("ascii"))
+    monkeypatch.setenv("BSE_EXPORT_SHA256", hashlib.sha256(raw).hexdigest())
+    assert read_runner_export("BSE", "500325") == raw
+    monkeypatch.setenv("BSE_EXPORT_SHA256", "0" * 64)
+    with pytest.raises(CollectionError, match="BSE_EXPORT_HASH_MISMATCH"):
+        read_runner_export("BSE", "500325")
     with pytest.raises(CollectionError, match="BSE_EXPORT_CODE_MISMATCH"):
         read_export("BSE", "500001", path)
     path.write_bytes(raw.replace(b"Active", b"Suspended"))

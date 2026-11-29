@@ -8,6 +8,7 @@ import hashlib
 import io
 import json
 import math
+import os
 import re
 import time
 import urllib.error
@@ -1052,9 +1053,11 @@ def main() -> None:
     parser.add_argument("--start-date")
     parser.add_argument("--end-date", help="Exclusive end date")
     parser.add_argument("--symbols", help="Comma-separated exact master symbols/codes")
-    parser.add_argument(
+    bse_input = parser.add_mutually_exclusive_group()
+    bse_input.add_argument(
         "--bse-master-file", type=Path, help="Local official BSE CSV export for one active scrip"
     )
+    bse_input.add_argument("--bse-runner-export", action="store_true")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--synthetic", action="store_true")
     args = parser.parse_args()
@@ -1069,12 +1072,17 @@ def main() -> None:
                 raise CollectionError("REQUIRED_INPUT_MISSING")
             start, end = parse_dates(args.start_date, args.end_date)
             master_url = source_master_url(args.exchange, args.symbols)
-            if args.bse_master_file is None:
-                raw_master = fetch_bounded(master_url, MAX_MASTER_BYTES)
-            else:
+            delivery = "https"
+            if args.bse_runner_export:
+                raw_master = read_bse_runner_export(args.exchange, args.symbols)
+                delivery = "reviewed_browser_export"
+            elif args.bse_master_file is not None:
                 raw_master = read_bse_master_export(
                     args.exchange, args.symbols, args.bse_master_file
                 )
+                delivery = "local_browser_export"
+            else:
+                raw_master = fetch_bounded(master_url, MAX_MASTER_BYTES)
             receipt = collect(
                 exchange=args.exchange,
                 raw_master=raw_master,
@@ -1083,7 +1091,7 @@ def main() -> None:
                 end=end,
                 output=args.output,
                 symbols=args.symbols,
-                master_delivery="local_browser_export" if args.bse_master_file else "https",
+                master_delivery=delivery,
             )
         print(json.dumps(receipt, sort_keys=True))
         if receipt["outcome"] != "success":
@@ -1093,21 +1101,40 @@ def main() -> None:
 
 
 def read_bse_master_export(exchange: str, symbols: str | None, path: Path) -> bytes:
-    code = (symbols or "").strip()
-    if exchange != "BSE" or not re.fullmatch(r"[0-9]{1,12}", code):
-        raise CollectionError("BSE_EXPORT_SINGLE_CODE_REQUIRED")
     try:
         with path.open("rb") as file:
             raw = file.read(MAX_MASTER_BYTES + 1)
     except OSError:
         raise CollectionError("BSE_EXPORT_UNREADABLE") from None
+    validate_bse_export(exchange, symbols, raw)
+    return raw
+
+
+def read_bse_runner_export(exchange: str, symbols: str | None) -> bytes:
+    encoded = os.environ.get("BSE_EXPORT_BASE64", "")
+    digest = os.environ.get("BSE_EXPORT_SHA256", "")
+    if not 0 < len(encoded) <= 8192 or not re.fullmatch(r"[0-9a-f]{64}", digest):
+        raise CollectionError("BSE_EXPORT_INPUT_INVALID")
+    try:
+        raw = base64.b64decode(encoded, validate=True)
+    except ValueError:
+        raise CollectionError("BSE_EXPORT_INPUT_INVALID") from None
+    if hashlib.sha256(raw).hexdigest() != digest:
+        raise CollectionError("BSE_EXPORT_HASH_MISMATCH")
+    validate_bse_export(exchange, symbols, raw)
+    return raw
+
+
+def validate_bse_export(exchange: str, symbols: str | None, raw: bytes) -> None:
+    code = (symbols or "").strip()
+    if exchange != "BSE" or not re.fullmatch(r"[0-9]{1,12}", code):
+        raise CollectionError("BSE_EXPORT_SINGLE_CODE_REQUIRED")
     listings = parse_master(raw, exchange)
     if len(listings) != 1 or listings[0].symbol != code:
         raise CollectionError("BSE_EXPORT_CODE_MISMATCH")
     fields = {normalized_header(key): value for key, value in listings[0].source_fields.items()}
     if fields.get("status") != "Active" or fields.get("instrument") != "Equity":
         raise CollectionError("BSE_EXPORT_SCOPE_MISMATCH")
-    return raw
 
 
 if __name__ == "__main__":
