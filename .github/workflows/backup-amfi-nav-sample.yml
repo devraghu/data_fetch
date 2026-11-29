@@ -1,0 +1,88 @@
+name: AMFI NAV backup sample
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: backup-amfi-nav-sample
+  cancel-in-progress: false
+
+jobs:
+  amfi-nav:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - name: Write the synthetic downstream test sample
+        shell: bash
+        run: |
+          mkdir synthetic
+          cat >synthetic/NAVAll.txt <<'EOF'
+          Scheme Code;ISIN Div Payout/ ISIN Growth;ISIN Div Reinvestment;Scheme Name;Plan;Option;Net Asset Value;Date
+          Open Ended Schemes(Debt Scheme)
+          Example Mutual Fund
+          101;;;Fund;Direct;Growth;12.123;02-Jul-2026
+          EOF
+          (cd synthetic && sha256sum NAVAll.txt >SHA256SUMS)
+      - name: Store the synthetic downstream test sample
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: amfi-nav-synthetic
+          path: synthetic/
+          if-no-files-found: error
+          retention-days: 30
+      - name: Fetch one official NAVAll snapshot
+        shell: bash
+        run: |
+          mkdir observed
+          curl --fail --silent --show-error --proto '=https' \
+            --connect-timeout 10 --max-time 35 --max-filesize 4194304 \
+            --output observed/NAVAll.txt 'https://portal.amfiindia.com/spages/NAVAll.txt'
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import re
+          from datetime import datetime, timezone
+          from pathlib import Path
+
+          raw = Path("observed/NAVAll.txt").read_bytes()
+          if not 0 < len(raw) <= 4 * 1024 * 1024 or b"\x00" in raw:
+              raise SystemExit("Response exceeds NAVAll bounds")
+          lines = raw.decode("utf-8-sig").splitlines()
+          headers = [
+              tuple("".join(field.lower().split()) for field in line.split(";"))
+              for line in lines
+              if re.match(r"^scheme\s*code\s*;", line, re.I)
+          ]
+          prefix = ("schemecode", "isindivpayout/isingrowth", "isindivreinvestment", "schemename")
+          suffix = ("netassetvalue", "date")
+          if not headers or any(header not in (
+              prefix + suffix, prefix + ("plan", "option") + suffix
+          ) for header in headers):
+              raise SystemExit("Unrecognized NAVAll header")
+          widths = {len(header) - 1 for header in headers}
+          rows = sum(
+              line.count(";") in widths and re.match(r"^[1-9][0-9]*;", line) is not None
+              for line in lines
+          )
+          if not rows:
+              raise SystemExit("NAVAll has no rows")
+          receipt = {
+              "source": "https://portal.amfiindia.com/spages/NAVAll.txt",
+              "retrieved_at": datetime.now(timezone.utc).isoformat(),
+              "bytes": len(raw),
+              "sha256": hashlib.sha256(raw).hexdigest(),
+              "numeric_code_rows": rows,
+              "coverage": "unknown",
+          }
+          Path("observed/receipt.json").write_text(json.dumps(receipt) + "\n")
+          print(json.dumps(receipt))
+          PY
+      - name: Store the official NAVAll snapshot as sample evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: amfi-nav-observed
+          path: observed/
+          if-no-files-found: error
+          retention-days: 30
