@@ -1,0 +1,80 @@
+name: Yahoo Finance NSE and BSE EOD backup
+
+on:
+  workflow_dispatch:
+    inputs:
+      exchange:
+        description: Exchange universe
+        type: choice
+        required: true
+        default: NSE
+        options: [NSE, BSE, all]
+      master_date:
+        description: BSE Scrip Master date (DDMMYYYY); required for BSE
+        type: string
+        required: false
+      start_date:
+        description: First Yahoo session date (YYYY-MM-DD, inclusive)
+        type: string
+        required: true
+      end_date:
+        description: End date (YYYY-MM-DD, exclusive; maximum 30 days)
+        type: string
+        required: true
+      symbols:
+        description: Optional comma-separated NSE symbols or BSE scrip codes
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backup-yahoo-equity-eod
+  cancel-in-progress: false
+
+jobs:
+  yahoo-eod:
+    name: ${{ matrix.exchange }} Yahoo EOD
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        exchange: ${{ fromJSON(inputs.exchange == 'all' && '["NSE","BSE"]' || format('["{0}"]', inputs.exchange)) }}
+    env:
+      EXCHANGE: ${{ matrix.exchange }}
+      MASTER_DATE: ${{ inputs.master_date }}
+      START_DATE: ${{ inputs.start_date }}
+      END_DATE: ${{ inputs.end_date }}
+      SYMBOLS: ${{ inputs.symbols }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Build synthetic downstream fixture
+        run: python3 scripts/backup_yahoo_equity.py --exchange "$EXCHANGE" --synthetic --output synthetic
+      - name: Store synthetic fixture
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ matrix.exchange }}-yahoo-eod-synthetic
+          path: synthetic/
+          if-no-files-found: error
+          retention-days: 30
+      - name: Collect bounded Yahoo EOD package
+        shell: bash
+        run: |
+          set -euo pipefail
+          args=(--exchange "$EXCHANGE" --start-date "$START_DATE" --end-date "$END_DATE" --output observed)
+          if [[ -n "$MASTER_DATE" ]]; then args+=(--master-date "$MASTER_DATE"); fi
+          if [[ -n "$SYMBOLS" ]]; then args+=(--symbols "$SYMBOLS"); fi
+          python3 scripts/backup_yahoo_equity.py "${args[@]}"
+      - name: Store Yahoo EOD package
+        if: always() && hashFiles('observed/receipt.json') != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ matrix.exchange }}-yahoo-eod-observed
+          path: observed/
+          if-no-files-found: error
+          retention-days: 30

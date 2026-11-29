@@ -10,6 +10,24 @@ Ltd.), and Tigzig's daily FPI distribution (NSDL FPI Monitor). The operator
 confirms redistribution rights for these exchange and NSE Indices sources. Retain original provider attribution and source URLs from the receipt.
 These bounded artifacts are evidence samples, not production database packages.
 
+### Yahoo Finance NSE/BSE EOD runner
+
+`backup-yahoo-equity-eod.yml` is manual-only; it has no schedule or write
+permission. It uses NSE's official `EQUITY_L.csv` and the dated official BSE
+`BSE_EQ_SCRIP_DDMMYYYY.csv` master, retaining the original master bytes and a
+normalized universe with symbol/code, company, series when supplied, ISIN and
+listing date when supplied. It fetches Yahoo chart data sequentially for a
+requested ticker subset or the selected current master universe. Date windows
+are inclusive-start/exclusive-end and capped at 30 calendar days.
+
+Packages retain raw Yahoo response bytes, provider-reported OHLC, `Adj Close`,
+dividends and splits separately, per-ticker outcomes, hashes and a receipt.
+Coverage is always `unknown`; current masters do not discover historical or
+inactive listings. Artifacts expire after 30 days and are not a permanent
+history archive or a canonical database import. The ArthikaMF operator
+confirms prior express permission for automated Yahoo collection and public
+redistribution of these packages; attribution remains Yahoo Finance.
+
 ### Tigzig/NSDL FPI data permission
 
 The ArthikaMF operator confirms permission to download and retain the
