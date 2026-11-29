@@ -3,10 +3,11 @@ Read docs in docs/README.md
 ### Independent public-source backup samples
 
 The manual sample workflow stores separate raw artifacts for the AMFI scheme
-master (Association of Mutual Funds in India), NSE equity master and index
-closes (National Stock Exchange of India), and Tigzig's daily FPI distribution
-(NSDL FPI Monitor). The operator confirms redistribution rights for the NSE
-sources. Retain original provider attribution and source URLs from the receipt.
+master and tier benchmark workbook (Association of Mutual Funds in India), NSE
+equity master, corporate actions and index closes (National Stock Exchange of
+India), BSE forthcoming actions (BSE Ltd.), NIFTY 50 TRI/NTR (NSE Indices
+Ltd.), and Tigzig's daily FPI distribution (NSDL FPI Monitor). The operator
+confirms redistribution rights for these exchange and NSE Indices sources. Retain original provider attribution and source URLs from the receipt.
 These bounded artifacts are evidence samples, not production database packages.
 
 ### Tigzig/NSDL FPI data permission

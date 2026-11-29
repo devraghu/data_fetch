@@ -1,14 +1,20 @@
+import json
+from io import BytesIO
 from pathlib import Path
 from runpy import run_path
+from zipfile import ZipFile
 
 import pytest
 
 DEFINITIONS = run_path(str(Path(__file__).resolve().parents[1] / "scripts/backup_source_sample.py"))
 SOURCES = DEFINITIONS["SOURCES"]
 inspect_csv = DEFINITIONS["inspect_csv"]
+inspect_sample = DEFINITIONS["inspect_sample"]
 
 
-@pytest.mark.parametrize("lane", sorted(SOURCES))
+@pytest.mark.parametrize(
+    "lane", sorted(key for key, source in SOURCES.items() if source.format == "csv")
+)
 def test_fixed_source_contract(lane):
     source = SOURCES[lane]
     fields = sorted(source.required)
@@ -31,3 +37,28 @@ def test_dated_index_report_cannot_satisfy_a_different_session():
             b"Index Name,Index Date,Closing Index Value\nNifty 50,20-11-2026,100\n",
             SOURCES["nse-index-close"],
         )
+
+
+@pytest.mark.parametrize(
+    "lane", sorted(key for key, source in SOURCES.items() if source.format == "json")
+)
+def test_json_sources_require_the_documented_envelope_and_fields(lane):
+    source = SOURCES[lane]
+    row = {column: "synthetic" for column in source.required}
+    if source.day_field:
+        row[source.day_field] = source.day
+    assert inspect_sample(json.dumps([row]).encode(), source) == 1
+    with pytest.raises(ValueError, match="JSON_RECORDS_MISSING"):
+        inspect_sample(json.dumps(row).encode(), source)
+    del row[source.identity]
+    with pytest.raises(ValueError, match="JSON_RECORD_SHAPE"):
+        inspect_sample(json.dumps([row]).encode(), source)
+
+
+def test_amfi_workbook_requires_the_xlsx_container():
+    source = SOURCES["amfi-benchmark-tiers"]
+    data = BytesIO()
+    with ZipFile(data, "w") as workbook:
+        workbook.writestr("[Content_Types].xml", "")
+        workbook.writestr("xl/workbook.xml", "")
+    assert inspect_sample(data.getvalue(), source) is None

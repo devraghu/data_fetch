@@ -10,6 +10,7 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import NamedTuple
+from zipfile import ZipFile
 
 
 class Source(NamedTuple):
@@ -20,9 +21,20 @@ class Source(NamedTuple):
     identity: str
     day_field: str | None = None
     day: str | None = None
+    format: str = "csv"
+    body: bytes | None = None
+    referer: str | None = None
 
 
 SOURCES = {
+    "amfi-benchmark-tiers": Source(
+        "AMFI",
+        "https://www.amfiindia.com/Themes/Theme1/downloads/ListofTier1_Benchmark.xlsx",
+        512 * 1024,
+        frozenset(),
+        "",
+        format="xlsx",
+    ),
     "amfi-scheme-master": Source(
         "AMFI",
         "https://portal.amfiindia.com/DownloadSchemeData_Po.aspx?mf=0",
@@ -45,6 +57,42 @@ SOURCES = {
         "index name",
         "index date",
         "19-11-2026",
+    ),
+    "nse-corporate-actions": Source(
+        "NSE",
+        "https://www.nseindia.in/api/corporates-corporateActions"
+        "?index=equities&from_date=19-11-2026&to_date=19-11-2026",
+        2 * 1024 * 1024,
+        frozenset({"symbol", "exDate", "subject", "series", "isin"}),
+        "symbol",
+        "exDate",
+        "19-Nov-2026",
+        format="json",
+    ),
+    "bse-corporate-actions": Source(
+        "BSE Ltd.",
+        "https://api.bseindia.com/BseIndiaAPI/api/DefaultData/w"
+        "?ddlcategorys=E&ddlindustrys=&segment=0&strSearch=D&Fdate=20261119&TDate=20261119",
+        128 * 1024,
+        frozenset({"scrip_code", "Ex_date", "exdate", "Purpose"}),
+        "scrip_code",
+        format="json",
+        referer="https://www.bseindia.com/corporates/corporates_act.html",
+    ),
+    "nifty-50-tri": Source(
+        "NSE Indices Ltd.",
+        "https://www.niftyindices.com/BackPage/getTotalReturnIndexString",
+        128 * 1024,
+        frozenset({"Index Name", "Date", "RequestNumber", "TotalReturnsIndex", "NTR_Value"}),
+        "Index Name",
+        "Date",
+        "19 Nov 2026",
+        format="json",
+        body=(
+            b"""{"cinfo":"{'name':'NIFTY 50','startDate':'19-Nov-2026',"""
+            b"""'endDate':'19-Nov-2026','indexName':'NIFTY 50'}"}"""
+        ),
+        referer="https://www.niftyindices.com/reports/historical-data",
     ),
     "tigzig-fpi-daily": Source(
         "Tigzig distribution of NSDL FPI Monitor",
@@ -96,14 +144,51 @@ def inspect_csv(raw: bytes, source: Source) -> int:
     return count
 
 
+def inspect_sample(raw: bytes, source: Source) -> int | None:
+    if source.format == "csv":
+        return inspect_csv(raw, source)
+    if not 0 < len(raw) <= source.limit:
+        raise ValueError("ARTIFACT_OUTSIDE_SAMPLE_BOUNDS")
+    if source.format == "xlsx":
+        with ZipFile(io.BytesIO(raw)) as workbook:
+            names = workbook.namelist()
+            if len(names) > 128 or not {"[Content_Types].xml", "xl/workbook.xml"} <= set(names):
+                raise ValueError("XLSX_LAYOUT")
+        return None
+    rows = json.loads(raw)
+    if not isinstance(rows, list) or not rows:
+        raise ValueError("JSON_RECORDS_MISSING")
+    for row in rows:
+        if (
+            not isinstance(row, dict)
+            or not source.required <= row.keys()
+            or not row[source.identity]
+        ):
+            raise ValueError("JSON_RECORD_SHAPE")
+        if source.day_field and row[source.day_field] != source.day:
+            raise ValueError("JSON_SESSION_MISMATCH")
+    return len(rows)
+
+
 def fetch(source: Source) -> bytes:
+    headers = {
+        "Accept": "*/*",
+        "Accept-Encoding": "identity",
+        "User-Agent": "ArthikaMF/1.0 (bounded market report backup)",
+    }
+    if source.referer:
+        headers["Referer"] = source.referer
+    if source.body:
+        headers.update(
+            {
+                "Content-Type": "application/json; charset=utf-8",
+                "X-Requested-With": "XMLHttpRequest",
+            }
+        )
     request = urllib.request.Request(
         source.url,
-        headers={
-            "Accept": "text/csv, text/plain, application/octet-stream",
-            "Accept-Encoding": "identity",
-            "User-Agent": "ArthikaMF/1.0 (bounded market report backup)",
-        },
+        data=source.body,
+        headers=headers,
     )
     with urllib.request.build_opener(NoRedirect()).open(request, timeout=20) as response:
         if response.status != 200 or response.headers.get("Content-Encoding") not in (
@@ -127,7 +212,7 @@ def main() -> None:
     args = parser.parse_args()
     source = SOURCES[args.source]
     raw = fetch(source)
-    rows = inspect_csv(raw, source)
+    rows = inspect_sample(raw, source)
     report = {
         "source": args.source,
         "provider": source.provider,
@@ -136,11 +221,12 @@ def main() -> None:
         "bytes": len(raw),
         "sha256": hashlib.sha256(raw).hexdigest(),
         "source_rows": rows,
+        "format": source.format,
         "source_session": source.day,
         "coverage": "unknown",
     }
     args.output.mkdir()
-    (args.output / "report.csv").write_bytes(raw)
+    (args.output / f"report.{source.format}").write_bytes(raw)
     receipt = json.dumps(report, sort_keys=True)
     (args.output / "receipt.json").write_text(receipt + "\n", encoding="utf-8")
     print(receipt)

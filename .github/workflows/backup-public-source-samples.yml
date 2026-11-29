@@ -10,9 +10,13 @@ on:
         default: all
         options:
           - all
+          - amfi-benchmark-tiers
           - amfi-scheme-master
           - nse-equity-master
           - nse-index-close
+          - nse-corporate-actions
+          - bse-corporate-actions
+          - nifty-50-tri
           - tigzig-fpi-daily
 
 permissions:
@@ -29,7 +33,7 @@ jobs:
       matrix:
         source: >-
           ${{ fromJSON(inputs.source == 'all'
-          && '["amfi-scheme-master","nse-equity-master","nse-index-close","tigzig-fpi-daily"]'
+          && '["amfi-benchmark-tiers","amfi-scheme-master","nse-equity-master","nse-index-close","nse-corporate-actions","bse-corporate-actions","nifty-50-tri","tigzig-fpi-daily"]'
           || format('["{0}"]', inputs.source)) }}
     concurrency:
       group: backup-sample-${{ matrix.source }}
