@@ -9,6 +9,7 @@ description = "GitHub Actions based AM India mirror and extractor"
 requires-python = ">=3.12"
 dependencies = [
   "beautifulsoup4>=4.12",
+  "curl-cffi>=0.7",
   "lxml>=5.2",
   "openpyxl>=3.1",
   "pandas>=2.2",
@@ -18,13 +19,21 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
   "pytest>=8.2",
+  "setuptools==80.9.0",
+  "wheel==0.45.1",
 ]
+
+[project.scripts]
+market-data = "market_data.cli:main"
 
 [tool.setuptools]
 package-dir = {"" = "src"}
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+market_data = ["stage1-v1.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

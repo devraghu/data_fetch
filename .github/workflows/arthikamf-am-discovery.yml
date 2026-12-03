@@ -15,6 +15,13 @@ jobs:
       - name: Checkout repo
         uses: actions/checkout@v4
 
+      - name: Checkout data branch
+        uses: actions/checkout@v4
+        with:
+          ref: data
+          path: data-branch
+          fetch-depth: 0
+
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
@@ -36,15 +43,9 @@ jobs:
           path: publish/arthikamf/am/discovery
 
       - name: Publish discovery to data branch
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          cd publish
-          git init
-          git checkout -b data
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add discovery
-          git commit -m "ArthikaMF AM discovery $(date -u +%F-%H%M)" || echo "No changes"
-          git remote add origin "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
-          git push --force origin data
+          python scripts/publish_data_branch.py \
+            --repo data-branch \
+            --source publish/arthikamf/am/discovery \
+            --target arthikamf/am/discovery \
+            --message "Update ArthikaMF AM discovery $(date -u +%F-%H%M)"

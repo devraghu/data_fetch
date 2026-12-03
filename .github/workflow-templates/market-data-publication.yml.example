@@ -1,0 +1,29 @@
+# Inert design template; do not install as a workflow before live approval.
+name: Stage 1 scoped package publication
+on:
+  workflow_call:
+    inputs:
+      task:
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: >-
+      github.repository == 'devraghu/data_fetch' &&
+      github.ref == 'refs/heads/main' &&
+      github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Fail closed until an approved adapter is installed
+        env:
+          REQUESTED_TASK: ${{ inputs.task }}
+        run: exit 78
+  # Future write job: require `verify`, use a protected environment and only
+  # contents: write, validate REQUESTED_TASK against the reviewed grant table,
+  # and check out the same trusted revision without persisted credentials.

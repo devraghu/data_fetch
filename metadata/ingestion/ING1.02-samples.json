@@ -1,0 +1,601 @@
+{
+  "schema_version": 1,
+  "source_repository": "devraghu/indian-market-historical-data",
+  "commit": "6ce5d698011faeb65e2f0260d1f62bc9f801b1e8",
+  "generated_at_utc": "2026-11-20T12:02:43.928590+00:00",
+  "download_policy": {
+    "sample_files_only": true,
+    "per_file_limit_bytes": 1048576,
+    "aggregate_limit_bytes": 3145728,
+    "downloaded_bytes": 2813280,
+    "unique_sample_payload_bytes": 2813280,
+    "cumulative_sample_payload_transfer_bytes": 4577258,
+    "all_downloaded_files_verified_against_pinned_git_blob_sha1": true
+  },
+  "deep_checks": {
+    "mf_catalog": {
+      "unique_amfi_codes": 38071,
+      "duplicate_amfi_code_rows": 0,
+      "first_nav_date_min": "2006-04-01",
+      "first_nav_date_max": "2026-11-18",
+      "latest_nav_date_min": "2006-04-03",
+      "latest_nav_date_max": "2026-11-18",
+      "status_counts": {
+        "UNKNOWN": 23597,
+        "ACTIVE": 14474
+      },
+      "sum_total_records": 35479155,
+      "isin_growth_nulls": 34275,
+      "isin_payout_nulls": 37794,
+      "isin_reinvestment_nulls": 37807
+    },
+    "index_catalog": {
+      "rows": 10,
+      "start_date_min": "1997-07-01",
+      "start_date_max": "2011-01-31",
+      "end_date": "2026-11-18"
+    },
+    "corporate_actions": {
+      "exact_duplicate_rows": 0,
+      "duplicate_ex_date_symbol_rows": 395,
+      "duplicate_ex_date_symbol_action_amount_purpose_rows": 0,
+      "counts_by_type": {
+        "DIVIDEND": 24397,
+        "MEETING": 15010,
+        "INTEREST": 1121,
+        "OTHER": 1071,
+        "BONUS": 732,
+        "SPLIT": 687,
+        "RIGHTS": 382,
+        "BUYBACK": 354,
+        "DEMERGER": 226,
+        "CAPITAL_REDUCTION": 6
+      }
+    },
+    "bullion_gold": {
+      "rows": 93,
+      "rows_per_year": {
+        "1970-2025": "one per year",
+        "2026": 37
+      },
+      "median_gap_days": 365,
+      "min_gap_days": 1,
+      "max_gap_days": 366,
+      "duplicate_dates": 0
+    }
+  },
+  "samples": [
+    {
+      "path": "data/MF/mf_meta.parquet",
+      "tree_size_bytes": 977574,
+      "downloaded_bytes": 977574,
+      "git_blob_sha1_verified": "7a64567179e5e747807258c796e8f892cef635e8",
+      "sha256": "42f5246fac1b177d96d9ff21b1ffc8670c95f6e12d3e745e390a83a42811083f",
+      "format": "parquet",
+      "row_count": 38071,
+      "columns": [
+        "amfi_code",
+        "scheme_name",
+        "clean_name",
+        "amc_name",
+        "plan",
+        "option",
+        "asset_type",
+        "category",
+        "raw_isin_1",
+        "raw_isin_2",
+        "isin_growth",
+        "isin_payout",
+        "isin_reinvestment",
+        "status",
+        "first_nav_date",
+        "latest_nav_date",
+        "latest_nav",
+        "total_records"
+      ],
+      "date_ranges": [
+        {
+          "field": "first_nav_date",
+          "min": "2006-04-01",
+          "max": "2026-11-18",
+          "non_null": 38071
+        },
+        {
+          "field": "latest_nav_date",
+          "min": "2006-04-03",
+          "max": "2026-11-18",
+          "non_null": 38071
+        }
+      ],
+      "null_counts_nonzero": {
+        "isin_growth": 34275,
+        "isin_payout": 37794,
+        "isin_reinvestment": 37807
+      },
+      "duplicate_count_on_sample_key": null
+    },
+    {
+      "path": "data/INDICES/index_list.csv",
+      "tree_size_bytes": 1575,
+      "downloaded_bytes": 1575,
+      "git_blob_sha1_verified": "55091430cf27c42bfdaff695355abf54fa86d8cb",
+      "sha256": "562c0f37d16600430be5ec98fe6c85586c2923d1d521b6246b400b1a4c425c8d",
+      "format": "csv",
+      "row_count": 10,
+      "columns": [
+        "Symbol",
+        "Ticker",
+        "Name",
+        "Exchange",
+        "Category",
+        "Description",
+        "Start_Date",
+        "End_Date",
+        "Total_Records",
+        "Parquet_File"
+      ],
+      "date_ranges": [
+        {
+          "field": "Start_Date",
+          "min": "1997-07-01",
+          "max": "2011-01-31",
+          "non_null": 10
+        },
+        {
+          "field": "End_Date",
+          "min": "2026-11-18",
+          "max": "2026-11-18",
+          "non_null": 10
+        }
+      ],
+      "null_counts_nonzero": {},
+      "duplicate_count_on_sample_key": null
+    },
+    {
+      "path": "data/INDICES/NIFTY_50.parquet",
+      "tree_size_bytes": 232931,
+      "downloaded_bytes": 232931,
+      "git_blob_sha1_verified": "ebfef3cc3b34cd01e381078f5e40428d25ebbd8f",
+      "sha256": "953efe154721884f93c08d0f5841371ec8407f7a80724c2bbc2f966492dfe226",
+      "format": "parquet",
+      "row_count": 4704,
+      "columns": [
+        "Open",
+        "High",
+        "Low",
+        "Close",
+        "Adj Close",
+        "Volume",
+        "Date"
+      ],
+      "date_ranges": [
+        {
+          "field": "index:Date",
+          "min": "2007-09-17",
+          "max": "2026-11-18",
+          "non_null": 4704
+        }
+      ],
+      "null_counts_nonzero": {
+        "Close": 1,
+        "Adj Close": 1
+      },
+      "duplicate_count_on_sample_key": 0
+    },
+    {
+      "path": "data/CORPORATE_ACTIONS/corporate_actions.parquet",
+      "tree_size_bytes": 765371,
+      "downloaded_bytes": 765371,
+      "git_blob_sha1_verified": "dc9c5109b9e1f5a3764aa92c50128d22256a483a",
+      "sha256": "cc4a459df2c5311e16dd14e3eb3b283b9ba8829e47692dd66613886ebd516ef0",
+      "format": "parquet",
+      "row_count": 43986,
+      "columns": [
+        "Ex_Date",
+        "Record_Date",
+        "Symbol",
+        "Company_Name",
+        "Series",
+        "Action_Type",
+        "Ratio_or_Amount",
+        "Purpose",
+        "Face_Value",
+        "ISIN",
+        "BC_Start_Date",
+        "BC_End_Date"
+      ],
+      "date_ranges": [
+        {
+          "field": "Ex_Date",
+          "min": "1995-01-04",
+          "max": "2026-11-23",
+          "non_null": 43986
+        }
+      ],
+      "null_counts_nonzero": {
+        "Record_Date": 29156,
+        "ISIN": 4,
+        "BC_Start_Date": 14830,
+        "BC_End_Date": 14831
+      },
+      "duplicate_count_on_sample_key": 395
+    },
+    {
+      "path": "data/FLOWS/fii_dii_cash.parquet",
+      "tree_size_bytes": 15994,
+      "downloaded_bytes": 15994,
+      "git_blob_sha1_verified": "d4b5a0aa956e5692b2f813a5ef83b731f966a461",
+      "sha256": "98801f2b7fe0cf489a99f800fc590a8886c04f6571ee5dde9f2f4c56b3f87280",
+      "format": "parquet",
+      "row_count": 194,
+      "columns": [
+        "Date",
+        "FII_Buy_Cr",
+        "FII_Sell_Cr",
+        "FII_Net_Cr",
+        "DII_Buy_Cr",
+        "DII_Sell_Cr",
+        "DII_Net_Cr",
+        "Total_Net_Cr"
+      ],
+      "date_ranges": [
+        {
+          "field": "Date",
+          "min": "2026-01-14",
+          "max": "2026-11-18",
+          "non_null": 194
+        }
+      ],
+      "null_counts_nonzero": {},
+      "duplicate_count_on_sample_key": 0
+    },
+    {
+      "path": "data/FLOWS/fii_derivatives.parquet",
+      "tree_size_bytes": 204056,
+      "downloaded_bytes": 204056,
+      "git_blob_sha1_verified": "d75a7d7302584f84d718e881815fbc9931c05917",
+      "sha256": "a96546cf0bb41ecb1f84eb9513831c4186fd8ef04ed7bbde35aeca3978b08474",
+      "format": "parquet",
+      "row_count": 709,
+      "columns": [
+        "Date",
+        "Client_Index_Futures_Long",
+        "Client_Index_Futures_Short",
+        "Client_Index_Futures_Net",
+        "Client_Stock_Futures_Long",
+        "Client_Stock_Futures_Short",
+        "Client_Stock_Futures_Net",
+        "Client_Index_Call_Long",
+        "Client_Index_Call_Short",
+        "Client_Index_Put_Long",
+        "Client_Index_Put_Short",
+        "DII_Index_Futures_Long",
+        "DII_Index_Futures_Short",
+        "DII_Index_Futures_Net",
+        "DII_Stock_Futures_Long",
+        "DII_Stock_Futures_Short",
+        "DII_Stock_Futures_Net",
+        "DII_Index_Call_Long",
+        "DII_Index_Call_Short",
+        "DII_Index_Put_Long",
+        "DII_Index_Put_Short",
+        "FII_Index_Futures_Long",
+        "FII_Index_Futures_Short",
+        "FII_Index_Futures_Net",
+        "FII_Stock_Futures_Long",
+        "FII_Stock_Futures_Short",
+        "FII_Stock_Futures_Net",
+        "FII_Index_Call_Long",
+        "FII_Index_Call_Short",
+        "FII_Index_Put_Long",
+        "FII_Index_Put_Short",
+        "Pro_Index_Futures_Long",
+        "Pro_Index_Futures_Short",
+        "Pro_Index_Futures_Net",
+        "Pro_Stock_Futures_Long",
+        "Pro_Stock_Futures_Short",
+        "Pro_Stock_Futures_Net",
+        "Pro_Index_Call_Long",
+        "Pro_Index_Call_Short",
+        "Pro_Index_Put_Long",
+        "Pro_Index_Put_Short",
+        "Total_Index_Futures_OI",
+        "FII_Long_Ratio_Pct"
+      ],
+      "date_ranges": [
+        {
+          "field": "Date",
+          "min": "2024-01-01",
+          "max": "2026-11-18",
+          "non_null": 709
+        }
+      ],
+      "null_counts_nonzero": {},
+      "duplicate_count_on_sample_key": 0
+    },
+    {
+      "path": "data/SGB/sgb_master_catalog.parquet",
+      "tree_size_bytes": 18965,
+      "downloaded_bytes": 18965,
+      "git_blob_sha1_verified": "e523f5a028d0e3996a83ee1552a2468dcdee156a",
+      "sha256": "c9e29d64eb79a7815a0804a8f83893a827413eb6f81fa9983549004b065a0d24",
+      "format": "parquet",
+      "row_count": 67,
+      "columns": [
+        "Sr_No",
+        "Tranche",
+        "Symbol",
+        "BSE_Code",
+        "ISIN",
+        "Issue_Date",
+        "Issue_Price",
+        "Online_Price",
+        "Maturity_Date",
+        "Premature_Exit_Date",
+        "Coupon_Rate_Pct",
+        "Annual_Interest_Per_Gram",
+        "Units_Subscribed_Grams",
+        "Total_Amount_Cr",
+        "Status",
+        "Redemption_Price",
+        "Secondary_Market_LTP",
+        "Capital_Gains_Pct",
+        "Total_CAGR_Pct"
+      ],
+      "date_ranges": [
+        {
+          "field": "Issue_Date",
+          "min": "2015-11-30",
+          "max": "2024-02-21",
+          "non_null": 67
+        }
+      ],
+      "null_counts_nonzero": {
+        "Redemption_Price": 45,
+        "Secondary_Market_LTP": 9
+      },
+      "duplicate_count_on_sample_key": 0
+    },
+    {
+      "path": "data/SGB/sgb_market_prices.parquet",
+      "tree_size_bytes": 8193,
+      "downloaded_bytes": 8193,
+      "git_blob_sha1_verified": "e6d77a1c11950a6e167ee69b182ea379de43d43c",
+      "sha256": "10cc4b46b2e47e26e6c3059ddfd09351d2458652b192850663537d6aaa4d777a",
+      "format": "parquet",
+      "row_count": 43,
+      "columns": [
+        "Symbol",
+        "Tranche",
+        "ISIN",
+        "Exchange",
+        "LTP",
+        "Spot_Gold_Rate",
+        "Premium_Discount_Pct",
+        "Issue_Price",
+        "Maturity_Date",
+        "Status"
+      ],
+      "date_ranges": [],
+      "null_counts_nonzero": {},
+      "duplicate_count_on_sample_key": null
+    },
+    {
+      "path": "data/MACRO/in10y_bond_yield.parquet",
+      "tree_size_bytes": 154567,
+      "downloaded_bytes": 154567,
+      "git_blob_sha1_verified": "13bbe00fd05a7191096d999aaedf027f41b8650f",
+      "sha256": "dce3311ddbdd3e7d3f81419125bfea432b378d22fbea40d8ddd183409efba70d",
+      "format": "parquet",
+      "row_count": 6901,
+      "columns": [
+        "Date",
+        "Open",
+        "High",
+        "Low",
+        "Close",
+        "Change_Pct"
+      ],
+      "date_ranges": [
+        {
+          "field": "Date",
+          "min": "2000-01-03",
+          "max": "2026-09-25",
+          "non_null": 6901
+        }
+      ],
+      "null_counts_nonzero": {},
+      "duplicate_count_on_sample_key": 0
+    },
+    {
+      "path": "data/MACRO/rbi_policy_rates.parquet",
+      "tree_size_bytes": 8532,
+      "downloaded_bytes": 8532,
+      "git_blob_sha1_verified": "28c85a91bffa6a159e7d4ac9d4edf2a9525b712b",
+      "sha256": "ca30c46f79cc0a32812e2993744cc7c8212e7dcb67c6672cd21a6d37d1ea4da7",
+      "format": "parquet",
+      "row_count": 91,
+      "columns": [
+        "Date",
+        "Repo",
+        "Reverse_Repo",
+        "SDF",
+        "MSF",
+        "Bank_Rate",
+        "CRR",
+        "SLR",
+        "Event"
+      ],
+      "date_ranges": [
+        {
+          "field": "Date",
+          "min": "2000-06-05",
+          "max": "2026-08-05",
+          "non_null": 91
+        }
+      ],
+      "null_counts_nonzero": {
+        "SDF": 79,
+        "MSF": 39
+      },
+      "duplicate_count_on_sample_key": 0
+    },
+    {
+      "path": "data/COMMODITIES/GOLD_INR.parquet",
+      "tree_size_bytes": 9729,
+      "downloaded_bytes": 9729,
+      "git_blob_sha1_verified": "c306664683616f9aeeeb97b4d5e9dcecaa798a89",
+      "sha256": "31ca069c1a10199d1afe6096dca7c649db2e0383c39a9d2b88df2ccf3c1ca01d",
+      "format": "parquet",
+      "row_count": 93,
+      "columns": [
+        "Gold_24K_10g",
+        "Gold_24K_1g",
+        "Gold_22K_10g",
+        "Gold_22K_1g",
+        "Gold_18K_10g",
+        "Gold_18K_1g",
+        "Date"
+      ],
+      "date_ranges": [
+        {
+          "field": "index:Date",
+          "min": "1970-12-31",
+          "max": "2026-11-18",
+          "non_null": 93
+        }
+      ],
+      "null_counts_nonzero": {},
+      "duplicate_count_on_sample_key": 0
+    },
+    {
+      "path": "data/COMMODITIES/SILVER_INR.parquet",
+      "tree_size_bytes": 9725,
+      "downloaded_bytes": 9725,
+      "git_blob_sha1_verified": "9f5f8340a4d079c8f64d78fe693636de19cafe3a",
+      "sha256": "f2ee221e03009e24c9f3b7e6f58b12fd2cb946fa50406c0e56cd4214a07d97eb",
+      "format": "parquet",
+      "row_count": 93,
+      "columns": [
+        "Silver_999_1kg",
+        "Silver_999_10g",
+        "Silver_999_1g",
+        "Silver_925_1kg",
+        "Silver_925_10g",
+        "Silver_925_1g",
+        "Date"
+      ],
+      "date_ranges": [
+        {
+          "field": "index:Date",
+          "min": "1970-12-31",
+          "max": "2026-11-18",
+          "non_null": 93
+        }
+      ],
+      "null_counts_nonzero": {},
+      "duplicate_count_on_sample_key": 0
+    },
+    {
+      "path": "data/UNLISTED/unlisted_shares.parquet",
+      "tree_size_bytes": 9448,
+      "downloaded_bytes": 9448,
+      "git_blob_sha1_verified": "6fc82e24124546c7bfa5fa5f3d0cbba102e98a40",
+      "sha256": "317c2459e1dad42ec31f83966e3acacc161779f23bc797ac82a26223ef6f261c",
+      "format": "parquet",
+      "row_count": 145,
+      "columns": [
+        "date",
+        "symbol",
+        "company",
+        "price",
+        "event",
+        "sector",
+        "face_value"
+      ],
+      "date_ranges": [
+        {
+          "field": "date",
+          "min": "2019-01-15",
+          "max": "2026-09-18",
+          "non_null": 145
+        }
+      ],
+      "null_counts_nonzero": {},
+      "duplicate_count_on_sample_key": 27
+    },
+    {
+      "path": "data/NSE/RELIANCE_NS.parquet",
+      "tree_size_bytes": 388712,
+      "downloaded_bytes": 388712,
+      "git_blob_sha1_verified": "a6f0f1bee136336f8af79be9ca9aba63ce33c4f8",
+      "sha256": "9ef53814114a8fa4ef0f38c767707ec841fa49a42fde9641d651184c6150cc2a",
+      "format": "parquet",
+      "row_count": 7753,
+      "columns": [
+        "Open",
+        "High",
+        "Low",
+        "Close",
+        "Adj Close",
+        "Volume",
+        "Dividends",
+        "Stock Splits",
+        "Date"
+      ],
+      "date_ranges": [
+        {
+          "field": "index:Date",
+          "min": "1996-01-01",
+          "max": "2026-11-18",
+          "non_null": 7753
+        }
+      ],
+      "null_counts_nonzero": {
+        "Close": 1,
+        "Adj Close": 1
+      },
+      "duplicate_count_on_sample_key": 0
+    },
+    {
+      "path": "data/BSE/HDFCBANK_BO.parquet",
+      "tree_size_bytes": 7908,
+      "downloaded_bytes": 7908,
+      "git_blob_sha1_verified": "4643896d632fb32a284b3d83b559ea9252a1393a",
+      "sha256": "ea6afc860da7f97689007c361165e8c4b636a275deae8176bd8abd35cf230ec8",
+      "format": "parquet",
+      "row_count": 41,
+      "columns": [
+        "Open",
+        "High",
+        "Low",
+        "Close",
+        "Adj Close",
+        "Volume",
+        "Dividends",
+        "Stock Splits",
+        "Date"
+      ],
+      "date_ranges": [
+        {
+          "field": "index:Date",
+          "min": "2026-09-18",
+          "max": "2026-11-18",
+          "non_null": 41
+        }
+      ],
+      "null_counts_nonzero": {},
+      "duplicate_count_on_sample_key": 0
+    }
+  ],
+  "audit_result": {
+    "disposition": "partial_seed_only; not_a_complete_or_survivorship_aware_baseline",
+    "operator_confirmed_survivorship_bias": true,
+    "full_archive_payload_downloaded": true,
+    "full_archive_audit_report": "ING1.02-full-audit.json",
+    "archive_bytes": 769707445,
+    "archive_sha256": "c50a82d9afab5c583ddaf86eb8f334a7abf369b69716fd631f72d26ddf727fcd",
+    "full_audit_report": "ING1.02-full-audit.json",
+    "all_data_files_audited": true
+  }
+}

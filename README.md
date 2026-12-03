@@ -1,14 +1,16 @@
-Read docs in docs/README.md
+Legacy AM mirror: see `docs/README.md`. The ING1.04 collector is separate and
+**fixture-only**. It neither changes `am_downloader` nor enables a live route.
 
 ### Independent public-source backup samples
 
-The manual sample workflow stores separate raw artifacts for the AMFI scheme
+The manual-only sample workflow stores separate raw artifacts for the AMFI scheme
 master and tier benchmark workbook (Association of Mutual Funds in India), NSE
 equity master, corporate actions and index closes (National Stock Exchange of
 India), BSE forthcoming actions (BSE Ltd.), NIFTY 50 TRI/NTR (NSE Indices
 Ltd.), and Tigzig's daily FPI distribution (NSDL FPI Monitor). The operator
-confirms redistribution rights for these exchange and NSE Indices sources. Retain original provider attribution and source URLs from the receipt.
-These bounded artifacts are evidence samples, not production database packages.
+confirms redistribution rights for these exchange and NSE Indices sources.
+Retain original provider attribution and source URLs from the receipt. These
+bounded artifacts are evidence samples, not production database packages.
 
 ### Yahoo Finance NSE/BSE EOD runner
 
@@ -18,8 +20,8 @@ List of Securities Equity CSV. BSE selection is by `Security Code`; the
 Yahoo `.BO` ticker is derived from BSE's separate `Security Id` and checked
 against the Yahoo chart metadata. The receipt labels BSE's undated export
 and retains the original CSV, company, group, and ISIN. The runner fetches
-Yahoo chart data sequentially for the requested subset or current universe. Date windows
-are inclusive-start/exclusive-end and capped at 30 calendar days.
+Yahoo chart data sequentially for the requested subset or current universe.
+Date windows are inclusive-start/exclusive-end and capped at 30 calendar days.
 
 Direct scripted BSE export access is unqualified. For a bounded backup, use
 BSE's List of Securities page to download the active Equity CSV for one
@@ -37,6 +39,125 @@ inactive listings. Artifacts expire after 30 days and are not a permanent
 history archive or a canonical database import. The ArthikaMF operator
 confirms prior express permission for automated Yahoo collection and public
 redistribution of these packages; attribution remains Yahoo Finance.
+
+## Run the offline collector
+
+Provision Python 3.12 and `uv` 0.7.11. From the collector checkout:
+
+```sh
+uv sync --locked --python 3.12 --extra dev --no-install-project
+uv build --offline --wheel --no-build-isolation --python .venv/bin/python
+uv pip install --offline --no-deps dist/*.whl
+```
+
+Only provisioning needs a package index. The installed wheel contains
+`market_data`, the pinned-together [v1 validator and registry](schemas/README.md),
+and the existing `am_downloader`. From any directory, replacing `REPO` with the
+absolute path to this checkout:
+
+```sh
+"$REPO/.venv/bin/market-data" --dataset mf_nav --provider mfapi --route local_direct \
+  --start 2024-02-27 --end 2024-02-29 --dry-run
+"$REPO/.venv/bin/market-data" --dataset mf_nav --provider mfapi --route local_direct \
+  --start 2024-02-27 --end 2024-02-29 --fixture "$REPO/tests/fixtures/synthetic-nav-v1.json"
+"$REPO/.venv/bin/python" -m pytest "$REPO/tests" -q
+```
+
+The fixture uses a real registry tuple **only to test contract shape**. The
+collection mode has no live-source adapter. Dry-run validates tuple/date/adapter
+support without reading a fixture. Replay requires an explicit synthetic file
+(up to 64 KiB and 256 rows), selects the inclusive range, and runs `fetch →
+parse → validate → package`. It returns one JSON object on stdout. Exit `0`
+means planned or candidate built, `1` means task blocked/failed, and `2` means
+invalid request. A successful candidate carries a deterministic manifest and
+member hashes; package bytes are available from the Python adapter in memory.
+Collection does not write, publish or import. Coverage stays `partial` with no
+accepted watermark, and the collector fixture candidate is not eligible for
+publication.
+
+The private IBJA bullion PDF collector requires Poppler's `pdftotext` command
+on `PATH`; it uses `-layout` and rejects unrecognized report columns rather
+than silently changing extraction behavior. Install `poppler-utils` on Ubuntu
+or Poppler via the platform package manager before collecting IBJA PDFs. The
+manual offline test workflow provisions `poppler-utils`.
+
+The manual-only `.github/workflows/market-data-offline.yml` provisions locked
+deps, builds/installs the wheel, then runs tests from outside the checkout
+without credentials or network. It does not invoke a source collector or
+publisher. Persistent artifact handling and multi-task retry/isolation are later
+gates, not this fixture CLI.
+
+### `data` branch runner storage
+
+The public `data` branch is the authoritative destination for permitted
+source-runner snapshots. The legacy AM mirror remains under `arthikamf/am/`;
+new snapshots use
+`datasets/<dataset>/<provider>/<route>/<snapshot-id>/` and include a JSON
+manifest with the payload. A complete snapshot is copied and committed
+atomically. `scripts/publish_data_branch.py` scopes each write to one
+source-owned path, rejects symlinks, hidden/executable members, files over
+90 MiB and snapshots over 256 MiB, uses ordinary fast-forward pushes, and
+rebases disjoint concurrent updates. Same-path conflicts fail for operator
+review; it never force-pushes or replaces the whole branch.
+
+Git commit IDs and file hashes identify snapshots, but the branch ref remains
+mutable and is not server-enforced immutable storage or a sole backup. Verify
+branch protection, off-server recovery and repository growth before enabling a
+new production source lane. The AM mirror is currently the only scheduled
+source writer. Other source workflows below are manual samples or tests, not
+production daily collectors.
+
+### Isolated publisher test
+
+`.github/workflows/market-data-publication-test.yml` is manual-only and has no
+schedule. It first runs the offline test suite, then publishes only the fixed
+synthetic `mf_nav/mfapi/github` candidate when the operator explicitly confirms
+publication on `main`. The write job receives only `contents: write`; source
+collectors and production namespace publication are not exposed by this test
+command. Its `test` namespace has separate release tags and accepted refs from
+production. A local invocation requires `GH_TOKEN` or `GITHUB_TOKEN`:
+
+```sh
+market-data publish-test --dataset mf_nav --provider mfapi --route github
+```
+
+On 2026-12-03 the authorized publisher test created one synthetic package in
+the isolated test namespace: [test prerelease](https://github.com/devraghu/data_fetch/releases/tag/market-data-fc175b710b626ad2d739434a-92157872c64875af6a6693d587449454fc9ba3129b3d89c3be2d9c02b90f3dc0).
+It contains no provider data. GitHub reports `immutable: false`, so
+it remains a test-only artifact. The test accepted-ref branch was deleted
+during the 2026-12-03 development-branch cleanup; its release/tag remains.
+Production source collection, bounded recovery and new source schedules are not
+enabled by this test.
+
+ArthikaMF's private Package D downloader reuses the bounded HTTPS/CAS
+transport from this checkout. NSE/BSE actions GET and Nifty Indices TRI POST
+are fixed acquisition routes, not live modes of `market-data`. The NSE action
+caller selects `.com` or `.in` explicitly. A TRI caller selects either the
+legacy `/Backpage.aspx/getTotalReturnIndexString` route or the current
+`/BackPage/getTotalReturnIndexString` form route; only the latter accepts a
+`text/html` header with mandatory JSON content validation. No route follows
+redirects, retries, switches routes, or grants publication eligibility.
+
+### Package D source attribution and redistribution
+
+The operator confirms they hold permission to publish the Stage 1 source data.
+Identify the original provider and source route in each snapshot manifest.
+Distinguish derived or provider-adjusted data from exchange observations. This
+confirmation is about the operator's publication, not a blanket grant of
+rights to downstream users or a license for the data under this repository's
+code terms.
+
+| Data | Attribution to retain |
+| --- | --- |
+| Equity trading reports, masters, symbol changes and corporate actions | [National Stock Exchange of India](https://www.nseindia.com/); credit [NSE Security Master](https://github.com/prathmeshgupta/nse-security-master) separately when using its curated seed. |
+| Trading reports, corporate actions and delisting register | [BSE Ltd.](https://www.bseindia.com/), including its [Delisted Companies](https://www.bseindia.com/corporates/delist_comp) export. |
+| Upcoming corporate-event observations | [Stock Events](https://stocks.events/data), with exchange references where supplied; not an independent exchange feed. |
+| Nifty index price and total-return observations | [NSE Indices Ltd.](https://www.niftyindices.com/reports/historical-data), with the exact series and return basis. |
+
+There is no Package D dataset publication or schedule activation in this
+change. The shared `plan_nifty_tri_windows` helper splits explicit inclusive
+dates into at most 31 days per request for use by ArthikaMF's local evidence
+downloader; this is a conservative client bound, not a provider limit.
 
 ### Tigzig/NSDL FPI data permission
 

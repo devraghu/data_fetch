@@ -2,3 +2,11 @@
 .pytest_cache/
 __pycache__/
 docs/
+/.venv/
+/build/
+/dist/
+/src/*.egg-info/
+/tests/*
+!/tests/test_data_branch_publish.py
+README.md
+.env

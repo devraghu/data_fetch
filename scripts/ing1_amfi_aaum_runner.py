@@ -32,6 +32,29 @@ class AaumError(ValueError):
     pass
 
 
+def _unique_object(items: list[tuple[str, object]]) -> dict[str, object]:
+    result: dict[str, object] = {}
+    for key, value in items:
+        if key in result:
+            raise ValueError("duplicate JSON object key")
+        result[key] = value
+    return result
+
+
+def _amount_text(value: object) -> str:
+    if type(value) is int:
+        text = str(value)
+    elif isinstance(value, Decimal):
+        text = format(value, "f")
+    elif isinstance(value, str):
+        text = value
+    else:
+        raise AaumError("aaum_scheme_rows:invalid_amount")
+    if not _AMOUNT.fullmatch(text):
+        raise AaumError("aaum_scheme_rows:invalid_amount")
+    return text
+
+
 def fetch(target: str, url: str) -> tuple[dict, bytes | None]:
     request = Request(
         url,
@@ -75,7 +98,7 @@ def _request(request: Fetch, target: str, **params: str) -> tuple[object, bytes]
             outcome = "unavailable"
         raise AaumError(f"{target}:{outcome}")
     try:
-        doc = json.loads(raw, parse_float=Decimal)
+        doc = json.loads(raw, parse_float=Decimal, object_pairs_hook=_unique_object)
     except (ValueError, UnicodeError, RecursionError) as exc:
         raise AaumError(f"{target}:invalid_json") from exc
     if not isinstance(doc, dict) or "data" not in doc:
@@ -103,11 +126,8 @@ def _valued(scheme: object) -> tuple[str, bool]:
     if not isinstance(average, dict):
         raise AaumError("aaum_scheme_rows:invalid_average_block")
     present = [average[key] for key in _COMPONENTS if average.get(key) not in (None, "")]
-    if any(
-        type(value) not in (str, int, Decimal) or not _AMOUNT.fullmatch(str(value))
-        for value in present
-    ):
-        raise AaumError("aaum_scheme_rows:invalid_amount")
+    for value in present:
+        _amount_text(value)
     return code, bool(present)
 
 
@@ -179,9 +199,15 @@ def _axis_row(groups: object) -> dict:
         records = group.get("schemes", [group])
         if not isinstance(records, list) or any(not isinstance(row, dict) for row in records):
             raise AaumError("aaum_scheme_rows:invalid_scheme_list")
-        matching.extend(
-            row for row in records if str(row.get("AMFI_Code", row.get("amfi_code"))) == "135762"
-        )
+        for row in records:
+            names = [key for key in ("AMFI_Code", "amfi_code") if key in row]
+            if len(names) != 1:
+                raise AaumError("aaum_scheme_rows:ambiguous_or_missing_code")
+            code = row[names[0]]
+            if type(code) not in (int, str):
+                raise AaumError("aaum_scheme_rows:invalid_code")
+            if str(code) == "135762":
+                matching.append(row)
     if len(matching) != 1:
         raise AaumError("aaum_scheme_rows:axis_code_missing_or_ambiguous")
     [row] = matching
@@ -193,18 +219,24 @@ def _axis_values(groups: object) -> dict[str, str]:
     for key in ("ISIN", "ISIN_Growth", "isin", "isinGrowth"):
         if row.get(key) not in (None, "", "-", "INF846K01WO1"):
             raise AaumError("aaum_scheme_rows:axis_isin_mismatch")
-    if row.get("AAUM") not in (None, ""):
-        values = {"reported_quarter_average": str(row["AAUM"])}
+    average_names = [
+        key for key in ("AverageAumForTheMonth", "averageAumForTheMonth") if key in row
+    ]
+    has_total = row.get("AAUM") not in (None, "")
+    if has_total and average_names:
+        raise AaumError("aaum_scheme_rows:ambiguous_average_fields")
+    if has_total:
+        values = {"reported_quarter_average": _amount_text(row["AAUM"])}
     else:
         _, present = _valued(row)
         if not present:
             raise AaumError("aaum_scheme_rows:axis_amount_unavailable")
-        average = row.get("AverageAumForTheMonth", row.get("averageAumForTheMonth"))
+        average = row[average_names[0]]
         values = {
-            key: str(average[key]) for key in _COMPONENTS if average.get(key) not in (None, "")
+            key: _amount_text(average[key])
+            for key in _COMPONENTS
+            if average.get(key) not in (None, "")
         }
-    if any(not _AMOUNT.fullmatch(value) for value in values.values()):
-        raise AaumError("aaum_scheme_rows:invalid_amount")
     return values
 
 
