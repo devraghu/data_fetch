@@ -722,22 +722,22 @@ LIC Mutual Fund
  
 Motilal Oswal Mutual Fund
  
-145834;INF247L01734;-;Motilal Oswal Liquid Fund;;;15.1462;04-Dec-2026
-145946;INF247L01726;-;Motilal Oswal Liquid Fund;;;14.9555;04-Dec-2026
-147442;-;-;Motilal Oswal Liquid Fund;;;10.0000;04-Dec-2026
-147441;-;-;Motilal Oswal Liquid Fund;;;14.7534;04-Dec-2026
-147443;-;-;Motilal Oswal Liquid Fund;;;10.0000;04-Dec-2026
-147444;-;-;Motilal Oswal Liquid Fund;;;14.4597;04-Dec-2026
-146218;INF247L01791;INF247L01783;Motilal Oswal Liquid Fund;;;10.5189;04-Dec-2026
-146226;-;INF247L01759;Motilal Oswal Liquid Fund;;;10.0158;04-Dec-2026
-146223;INF247L01775;INF247L01767;Motilal Oswal Liquid Fund;;;10.0416;04-Dec-2026
-146228;-;INF247L01742;Motilal Oswal Liquid Fund;;;10.0077;04-Dec-2026
-146229;-;INF247L01809;Motilal Oswal Liquid Fund;;;10.0058;04-Dec-2026
-146227;-;INF247L01817;Motilal Oswal Liquid Fund;;;10.0055;04-Dec-2026
-146230;-;INF247L01825;Motilal Oswal Liquid Fund;;;10.0153;04-Dec-2026
-146220;INF247L01841;INF247L01833;Motilal Oswal Liquid Fund;;;10.0412;04-Dec-2026
-146222;INF247L01866;INF247L01858;Motilal Oswal Liquid Fund;;;10.4993;04-Dec-2026
-146224;-;INF247L01874;Motilal Oswal Liquid Fund;;;10.0130;04-Dec-2026
+145834;INF247L01734;-;Motilal Oswal Liquid Fund;;;15.1519;06-Dec-2026
+145946;INF247L01726;-;Motilal Oswal Liquid Fund;;;14.9610;06-Dec-2026
+147442;-;-;Motilal Oswal Liquid Fund;;;10.0000;06-Dec-2026
+147441;-;-;Motilal Oswal Liquid Fund;;;14.7590;06-Dec-2026
+147443;-;-;Motilal Oswal Liquid Fund;;;10.0000;06-Dec-2026
+147444;-;-;Motilal Oswal Liquid Fund;;;14.4652;06-Dec-2026
+146218;INF247L01791;INF247L01783;Motilal Oswal Liquid Fund;;;10.5229;06-Dec-2026
+146226;-;INF247L01759;Motilal Oswal Liquid Fund;;;10.0196;06-Dec-2026
+146223;INF247L01775;INF247L01767;Motilal Oswal Liquid Fund;;;10.0454;06-Dec-2026
+146228;-;INF247L01742;Motilal Oswal Liquid Fund;;;10.0077;06-Dec-2026
+146229;-;INF247L01809;Motilal Oswal Liquid Fund;;;10.0096;06-Dec-2026
+146227;-;INF247L01817;Motilal Oswal Liquid Fund;;;10.0055;06-Dec-2026
+146230;-;INF247L01825;Motilal Oswal Liquid Fund;;;10.0190;06-Dec-2026
+146220;INF247L01841;INF247L01833;Motilal Oswal Liquid Fund;;;10.0448;06-Dec-2026
+146222;INF247L01866;INF247L01858;Motilal Oswal Liquid Fund;;;10.5031;06-Dec-2026
+146224;-;INF247L01874;Motilal Oswal Liquid Fund;;;10.0167;06-Dec-2026
  
 Navi Mutual Fund
  
@@ -9089,16 +9089,16 @@ UTI Mutual Fund
  
 WhiteOak Capital Mutual Fund
  
-145969;-;INF03VN01019;WhiteOak Capital Liquid Fund;Direct Plan;Daily IDCW Reinvestment Option;1001.9025;04-Dec-2026
-145966;INF03VN01027;INF03VN01035;WhiteOak Capital Liquid Fund;Direct Plan;Fortnightly IDCW Payout / Reinvestment Option;1002.2010;04-Dec-2026
-145971;INF03VN01043;-;WhiteOak Capital Liquid Fund;Direct Plan;Growth Option;1541.2413;04-Dec-2026
-145967;INF03VN01050;INF03VN01068;WhiteOak Capital Liquid Fund;Direct Plan;Monthly IDCW Payout / Reinvestment Option;1005.0878;04-Dec-2026
-145970;INF03VN01076;INF03VN01084;WhiteOak Capital Liquid Fund;Direct Plan;Weekly IDCW Payout / Reinvestment Option;1002.5367;04-Dec-2026
-145963;-;INF03VN01092;WhiteOak Capital Liquid Fund;Regular Plan;Daily IDCW Reinvestment Option;1001.9023;04-Dec-2026
-145965;INF03VN01100;INF03VN01118;WhiteOak Capital Liquid Fund;Regular Plan;Fortnightly IDCW Payout / Reinvestment Option;1003.3366;04-Dec-2026
-145968;INF03VN01126;-;WhiteOak Capital Liquid Fund;Regular Plan;Growth Option;1529.8254;04-Dec-2026
-145972;INF03VN01134;INF03VN01142;WhiteOak Capital Liquid Fund;Regular Plan;Monthly IDCW Payout / Reinvestment Option;1004.6350;04-Dec-2026
-145964;INF03VN01159;INF03VN01167;WhiteOak Capital Liquid Fund;Regular Plan;Weekly IDCW Payout / Reinvestment Option;1002.4789;04-Dec-2026
+145969;-;INF03VN01019;WhiteOak Capital Liquid Fund;Direct Plan;Daily IDCW Reinvestment Option;1001.9025;06-Dec-2026
+145966;INF03VN01027;INF03VN01035;WhiteOak Capital Liquid Fund;Direct Plan;Fortnightly IDCW Payout / Reinvestment Option;1002.5892;06-Dec-2026
+145971;INF03VN01043;-;WhiteOak Capital Liquid Fund;Direct Plan;Growth Option;1541.8380;06-Dec-2026
+145967;INF03VN01050;INF03VN01068;WhiteOak Capital Liquid Fund;Direct Plan;Monthly IDCW Payout / Reinvestment Option;1005.4769;06-Dec-2026
+145970;INF03VN01076;INF03VN01084;WhiteOak Capital Liquid Fund;Direct Plan;Weekly IDCW Payout / Reinvestment Option;1002.9249;06-Dec-2026
+145963;-;INF03VN01092;WhiteOak Capital Liquid Fund;Regular Plan;Daily IDCW Reinvestment Option;1001.9023;06-Dec-2026
+145965;INF03VN01100;INF03VN01118;WhiteOak Capital Liquid Fund;Regular Plan;Fortnightly IDCW Payout / Reinvestment Option;1003.7197;06-Dec-2026
+145968;INF03VN01126;-;WhiteOak Capital Liquid Fund;Regular Plan;Growth Option;1530.4097;06-Dec-2026
+145972;INF03VN01134;INF03VN01142;WhiteOak Capital Liquid Fund;Regular Plan;Monthly IDCW Payout / Reinvestment Option;1005.0185;06-Dec-2026
+145964;INF03VN01159;INF03VN01167;WhiteOak Capital Liquid Fund;Regular Plan;Weekly IDCW Payout / Reinvestment Option;1002.8614;06-Dec-2026
  
 Open Ended Schemes(Income/Debt Oriented Schemes - Long Term Fund)
  
@@ -9708,10 +9708,10 @@ Groww Mutual Fund
  
 Helios Mutual Fund
  
-152151;INF0R8701087;-;Helios Overnight Fund;Direct Plan;Daily IDCW;1000.0000;04-Dec-2026
-152152;INF0R8701079;-;Helios Overnight Fund;Direct Plan;Growth;1195.5724;04-Dec-2026
-152154;INF0R8701103;-;Helios Overnight Fund;Regular Plan;Daily IDCW;1000.0000;04-Dec-2026
-152153;INF0R8701095;-;Helios Overnight Fund;Regular Plan;Growth;1193.7371;04-Dec-2026
+152151;INF0R8701087;-;Helios Overnight Fund;Direct Plan;Daily IDCW;1000.0000;06-Dec-2026
+152152;INF0R8701079;-;Helios Overnight Fund;Direct Plan;Growth;1195.9545;06-Dec-2026
+152154;INF0R8701103;-;Helios Overnight Fund;Regular Plan;Daily IDCW;1000.0000;06-Dec-2026
+152153;INF0R8701095;-;Helios Overnight Fund;Regular Plan;Growth;1194.1156;06-Dec-2026
  
 HSBC Mutual Fund
  
@@ -9776,9 +9776,9 @@ Mirae Asset Mutual Fund
  
 Monarch Mutual Fund
  
-154705;INF2ZSC01085;INF2ZSC01069;Monarch Overnight Fund;Direct Plan;Monthly IDCW;1001.5254;05-Dec-2026
-154706;INF2ZSC01028;-;Monarch Overnight Fund;Direct Plan;Growth;1012.8881;05-Dec-2026
-154711;INF2ZSC01010;-;Monarch Overnight Fund;Regular Plan;Growth;1012.7442;05-Dec-2026
+154705;INF2ZSC01085;INF2ZSC01069;Monarch Overnight Fund;Direct Plan;Monthly IDCW;1001.6887;06-Dec-2026
+154706;INF2ZSC01028;-;Monarch Overnight Fund;Direct Plan;Growth;1013.0531;06-Dec-2026
+154711;INF2ZSC01010;-;Monarch Overnight Fund;Regular Plan;Growth;1012.9074;06-Dec-2026
 154710;-;INF2ZSC01036;Monarch Overnight Fund;Regular Plan;Daily IDCW;1000.0000;27-Oct-2026
  
 NJ Mutual Fund
