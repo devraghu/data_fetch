@@ -7,14 +7,24 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import TypedDict
 
+from zoneinfo import ZoneInfo
+
+from market_data.amfi_metadata_package import (
+    AMFI_AUM_SOURCE_REF,
+    AMFI_SCHEME_MASTER_SOURCE_REF,
+    collect_amfi_aum,
+    collect_amfi_scheme_master,
+    verify_amfi_aum_candidate,
+    verify_amfi_scheme_master_candidate,
+)
 from market_data.artifacts import BlobStore
 from market_data.collector import CandidatePackage, DateRange, TaskKey
 from market_data.contracts_v1 import Document
 from market_data.package_e import (
     PackageEError,
     build_nse_participant_oi_package,
-    verify_package_e_candidate,
     verify_nse_participant_oi_package,
+    verify_package_e_candidate,
 )
 from market_data.package_e_bullion import (
     BULLION_PROXY_SOURCE_REF,
@@ -137,6 +147,8 @@ SEED_BUILDERS = {
     "sgb_cashflow_seed": build_sgb_cashflow_seed_candidate,
 }
 _NATIVE_VERIFIERS: dict[str, Callable[[Document, dict[str, bytes], Document], None]] = {
+    AMFI_AUM_SOURCE_REF: verify_amfi_aum_candidate,
+    AMFI_SCHEME_MASTER_SOURCE_REF: verify_amfi_scheme_master_candidate,
     FII_DII_SOURCE_REF: verify_fii_dii_cash_package,
     TIGZIG_FPI_DAILY_SOURCE_REF: verify_tigzig_fpi_daily_candidate,
     NSDL_FPI_SOURCE_REF: verify_nsdl_fpi_candidate,
@@ -214,6 +226,16 @@ _ROLLING_LANES = (
 def default_collection_window(lane: str, today: date) -> DateRange:
     """Choose a recent overlap without expanding monthly releases into daily rows."""
     yesterday = today - timedelta(days=1)
+    if lane == "amfi_scheme_master":
+        return DateRange(today, today)
+    if lane == "amfi_aum":
+        current_quarter_month = ((today.month - 1) // 3) * 3 + 1
+        last_day = date(today.year, current_quarter_month, 1) - timedelta(days=1)
+        last_quarter_month = ((last_day.month - 1) // 3) * 3 + 1
+        return DateRange(
+            date(last_day.year, last_quarter_month, 1),
+            last_day,
+        )
     if lane in {"nse_cash_flows", "groww_cash_flows", "tigzig_fpi_daily"}:
         return rolling_recovery_window(today)
     if lane in _ROLLING_LANES:
@@ -487,7 +509,12 @@ def collect_candidate(
 ) -> CandidatePackage:
     """Dispatch named lanes only; no user-controlled URL or provider fallback."""
     if window is None:
-        window = default_collection_window(lane, datetime.now(UTC).date())
+        today = (
+            datetime.now(ZoneInfo("Asia/Kolkata")).date()
+            if lane in {"amfi_scheme_master", "amfi_aum"}
+            else datetime.now(UTC).date()
+        )
+        window = default_collection_window(lane, today)
     if lane == "rbi_sgb_notification":
         raise ValueError("RBI_SGB_USE_NOTIFICATION_COLLECTION_API")
     if lane in DOCUMENT_LANES:
@@ -496,6 +523,22 @@ def collect_candidate(
         )
     if document_id is not None:
         raise ValueError("PACKAGE_E_DOCUMENT_ID_SCOPE")
+    if lane == "amfi_scheme_master":
+        return collect_amfi_scheme_master(
+            store,
+            window,
+            collector_commit=collector_commit,
+            registry=registry,
+            open_response=open_response,
+        )
+    if lane == "amfi_aum":
+        return collect_amfi_aum(
+            store,
+            window,
+            collector_commit=collector_commit,
+            registry=registry,
+            open_response=open_response,
+        )
     if lane == "nse_sgb_quotes":
         if window.start != window.end:
             raise ValueError("NSE_SGB_SINGLE_SESSION_REQUIRED")

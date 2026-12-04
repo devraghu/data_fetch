@@ -15,6 +15,7 @@ from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
 from urllib.parse import urlsplit
+
 from zoneinfo import ZoneInfo
 
 from market_data import contracts_v1 as contract
@@ -48,10 +49,15 @@ def _lane(
     *,
     collector: str = "package_e",
     document_id_required: bool = False,
+    acquisition_route: str | None = None,
 ) -> SourceLane:
     refs = (source_refs,) if isinstance(source_refs, str) else source_refs
     return SourceLane(
-        TaskKey(dataset, provider, "github" if collector == "amfi_nav" else "local_direct"),
+        TaskKey(
+            dataset,
+            provider,
+            acquisition_route or ("github" if collector == "amfi_nav" else "local_direct"),
+        ),
         frozenset(refs),
         collector,
         document_id_required,
@@ -60,6 +66,20 @@ def _lane(
 
 SOURCE_LANES: dict[str, SourceLane] = {
     "amfi_nav": _lane("mf_nav", "amfi", "amfi_navall", collector="amfi_nav"),
+    "amfi_scheme_master": _lane(
+        "mf_scheme_master",
+        "amfi",
+        "amfi_navall_scheme_master",
+        collector="amfi_metadata",
+        acquisition_route="github",
+    ),
+    "amfi_aum": _lane(
+        "mf_aum",
+        "amfi",
+        "amfi_average_aum_schemewise",
+        collector="amfi_metadata",
+        acquisition_route="github",
+    ),
     "nsdl_fpi": _lane(
         "flows_fpi_monthly",
         "nsdl",
@@ -83,52 +103,26 @@ SOURCE_LANES: dict[str, SourceLane] = {
         "nse",
         ("nse_cm_udiff_bhavcopy_csv", "nse_cm_legacy_sgb_bhavcopy_csv"),
     ),
-    "nse_participant_oi": _lane(
-        "flows_participant_oi", "nse", "nsccl_fao_participant_oi_csv"
-    ),
-    "rbi_reference_fx": _lane(
-        "fx_rates", "rbi", "rbi_reference_rate_archive_html"
-    ),
+    "nse_participant_oi": _lane("flows_participant_oi", "nse", "nsccl_fao_participant_oi_csv"),
+    "rbi_reference_fx": _lane("fx_rates", "rbi", "rbi_reference_rate_archive_html"),
     "usd_inr": _lane("fx_rates", "yahoo", "yahoo_chart_usd_inr"),
     "eur_inr": _lane("fx_rates", "yahoo", "yahoo_chart_inr_pair"),
     "gbp_inr": _lane("fx_rates", "yahoo", "yahoo_chart_inr_pair"),
     "jpy_inr": _lane("fx_rates", "yahoo", "yahoo_chart_inr_pair"),
-    "nse_cash_flows": _lane(
-        "flows_cash", "nse", "nse_fiidii_trade_react_json"
-    ),
-    "tigzig_fpi_daily": _lane(
-        "flows_fpi_daily", "nsdl", "tigzig_tremor_india_fpi_daily_csv"
-    ),
+    "nse_cash_flows": _lane("flows_cash", "nse", "nse_fiidii_trade_react_json"),
+    "tigzig_fpi_daily": _lane("flows_fpi_daily", "nsdl", "tigzig_tremor_india_fpi_daily_csv"),
     "ibja_daily": _lane("bullion_observed", "ibja", "ibja_daily_report"),
-    "groww_cash_flows": _lane(
-        "flows_cash", "groww", "groww_cash_dashboard_html"
-    ),
-    "gold_futures_proxy": _lane(
-        "bullion_proxy", "yahoo", "yahoo_chart_gc_si_futures"
-    ),
-    "gold_purity_proxy": _lane(
-        "bullion_proxy", "yahoo", "yahoo_chart_gc_si_futures"
-    ),
-    "silver_futures_proxy": _lane(
-        "bullion_proxy", "yahoo", "yahoo_chart_gc_si_futures"
-    ),
-    "silver_purity_proxy": _lane(
-        "bullion_proxy", "yahoo", "yahoo_chart_gc_si_futures"
-    ),
+    "groww_cash_flows": _lane("flows_cash", "groww", "groww_cash_dashboard_html"),
+    "gold_futures_proxy": _lane("bullion_proxy", "yahoo", "yahoo_chart_gc_si_futures"),
+    "gold_purity_proxy": _lane("bullion_proxy", "yahoo", "yahoo_chart_gc_si_futures"),
+    "silver_futures_proxy": _lane("bullion_proxy", "yahoo", "yahoo_chart_gc_si_futures"),
+    "silver_purity_proxy": _lane("bullion_proxy", "yahoo", "yahoo_chart_gc_si_futures"),
     "fred_cpi": _lane("cpi", "fred", "fred_fredgraph_csv"),
-    "investing_10y": _lane(
-        "rates_10y", "investing", "investing_api_historical_24014"
-    ),
+    "investing_10y": _lane("rates_10y", "investing", "investing_api_historical_24014"),
     "oecd_cpi": _lane("cpi", "oecd", "oecd_india_cpi_sdmx_csv"),
-    "rbi_handbook_policy": _lane(
-        "policy_rates", "rbi", "rbi_handbook_table_40_html"
-    ),
-    "rbi_handbook_reserve_ratio": _lane(
-        "policy_rates", "rbi", "rbi_handbook_table_40_html"
-    ),
-    "investing_10y_page": _lane(
-        "rates_10y", "investing", "investing_in10y_historical_page"
-    ),
+    "rbi_handbook_policy": _lane("policy_rates", "rbi", "rbi_handbook_table_40_html"),
+    "rbi_handbook_reserve_ratio": _lane("policy_rates", "rbi", "rbi_handbook_table_40_html"),
+    "investing_10y_page": _lane("rates_10y", "investing", "investing_in10y_historical_page"),
     "mospi_cpi": _lane("cpi", "mospi", "mospi_cpi_api_2024_general"),
 }
 
@@ -247,13 +241,12 @@ def validate_data_checkout(repo: Path) -> Path:
 def default_source_window(lane: str, today: date | None = None) -> DateRange:
     if lane not in SOURCE_LANES:
         raise SourcePublicationError("SOURCE_LANE_NOT_ALLOWED")
-    today = (
-        datetime.now(ZoneInfo("Asia/Kolkata")).date()
-        if lane == "amfi_nav" and today is None
-        else datetime.now(UTC).date()
-        if today is None
-        else today
-    )
+    if today is None:
+        today = (
+            datetime.now(ZoneInfo("Asia/Kolkata")).date()
+            if lane in {"amfi_nav", "amfi_scheme_master", "amfi_aum"}
+            else datetime.now(UTC).date()
+        )
     if lane == "amfi_nav":
         return DateRange(today - timedelta(days=29), today)
     try:
@@ -340,10 +333,7 @@ def public_candidate(
         raise SourcePublicationError("PUBLICATION_GRANT_REQUIRED")
     if manifest.get("kind") != "baseline" or manifest.get("parent_id") is not None:
         raise SourcePublicationError("SOURCE_BASELINE_REQUIRED")
-    if any(
-        member.get("content_type") == "text/html"
-        for member in manifest.get("members", [])
-    ):
+    if any(member.get("content_type") == "text/html" for member in manifest.get("members", [])):
         raise SourcePublicationError("RAW_HTML_NOT_PUBLIC_ELIGIBLE")
 
     try:
@@ -451,9 +441,7 @@ def _reuse_existing_manifest(
     try:
         old_manifest = contract.strict_json((path / "manifest.json").read_bytes())
         contract.manifest(old_manifest, registry)
-        old_members = {
-            name: (path / name).read_bytes() for name in candidate.members
-        }
+        old_members = {name: (path / name).read_bytes() for name in candidate.members}
         for name, content in candidate.members.items():
             previous = old_members[name]
             if name == _NORMALIZED_MEMBER:
@@ -464,9 +452,7 @@ def _reuse_existing_manifest(
         candidate_manifest = json.loads(encode(candidate.manifest))
         for key in _TIMESTAMP_FIELDS:
             candidate_manifest[key] = old_manifest[key]
-        old_descriptors = {
-            member["path"]: member for member in old_manifest["members"]
-        }
+        old_descriptors = {member["path"]: member for member in old_manifest["members"]}
         for descriptor in candidate_manifest["members"]:
             if descriptor["path"] == _NORMALIZED_MEMBER:
                 descriptor.update(old_descriptors[_NORMALIZED_MEMBER])
@@ -547,9 +533,7 @@ def publish_snapshot(
     repo = validate_data_checkout(repo)
     target = _snapshot_path(candidate.manifest)
     _target_directory(repo, target)
-    candidate = _reuse_existing_manifest(
-        candidate, repo=repo, target=target, registry=registry
-    )
+    candidate = _reuse_existing_manifest(candidate, repo=repo, target=target, registry=registry)
 
     if output is not None:
         output = output.expanduser().absolute()
@@ -569,8 +553,7 @@ def publish_snapshot(
     if not script.is_file():
         raise SourcePublicationError("DATA_BRANCH_WRITER_UNAVAILABLE")
     message = (
-        f"Publish {candidate.manifest['dataset_id']} "
-        f"{candidate.manifest['snapshot_id'][:20]}"
+        f"Publish {candidate.manifest['dataset_id']} " f"{candidate.manifest['snapshot_id'][:20]}"
     )
     result = subprocess.run(
         [

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date
 
 from market_data.amfi_nav import parse_navall
 from market_data.collector import CollectorError
@@ -14,6 +15,7 @@ class SchemeEvidence:
     scheme_code: str
     name: str
     fund_house: str
+    source_date: date | None
     section: str
     isin_growth_or_payout: str | None
     isin_reinvestment: str | None
@@ -49,6 +51,7 @@ def extract_navall_schemes(raw: bytes) -> SchemeEvidenceResult:
                 row.code,
                 row.name,
                 row.amc,
+                row.date,
                 row.section,
                 row.isin_growth_or_payout,
                 row.isin_reinvestment,

@@ -442,6 +442,24 @@ BSE_ACTIONS_HEADERS = {
 
 
 _PACKAGE_E_QUERY = {
+    "amfi_aum_years": (
+        "www.amfiindia.com",
+        "/api/average-aum-schemewise",
+        re.compile(r"strType=Categorywise&MF_ID=0"),
+        "application/json",
+    ),
+    "amfi_aum_periods": (
+        "www.amfiindia.com",
+        "/api/average-aum-schemewise",
+        re.compile(r"fyId=[0-9]{1,12}&strType=Categorywise&MF_ID=0"),
+        "application/json",
+    ),
+    "amfi_aum_schemes": (
+        "www.amfiindia.com",
+        "/api/average-aum-schemewise",
+        re.compile(r"strType=Categorywise&fyId=[0-9]{1,12}&periodId=[0-9]{1,12}&MF_ID=0"),
+        "application/json",
+    ),
     "nsdl_fpi": (
         "fpi.nsdl.co.in",
         "/Reports/Yearwise.aspx",
@@ -742,6 +760,12 @@ class Downloader:
         if token is not None and not re.fullmatch(r"[A-Za-z0-9_.-]{1,1024}", token):
             raise FetchError("INVALID_CREDENTIAL")
         headers = {"Accept": media, "Accept-Encoding": "identity"}
+        if package_e_query in {
+            "amfi_aum_years",
+            "amfi_aum_periods",
+            "amfi_aum_schemes",
+        }:
+            headers["Referer"] = "https://www.amfiindia.com/aum-data/average-aum"
         if token is not None:
             headers["Authorization"] = f"Bearer {token}"
         if allow_nse_actions_query and host == NSE_ACTIONS_IN_HOST:
