@@ -1,14 +1,9 @@
-"""Shared offline Package E validation and packaging (ING1.27-38).
+"""Shared offline Stage 1 candidate validation and evidence-bound packaging.
 
-Package E owns the Stage 1 flows, SGB, rates/FX/policy/CPI and bullion
-datasets: ``flows_cash``, ``flows_participant_oi``, ``flows_fpi_daily``,
-``flows_fpi_monthly``
-(ING1.27-29), ``sgb_master``, ``sgb_cashflows``, ``sgb_quotes``,
-``sgb_events`` (ING1.30-32, one checkpoint owning two datasets),
-``rates_10y``, ``fx_rates``, ``policy_rates``, ``cpi`` (ING1.33-36) and
-``bullion_observed``, ``bullion_proxy`` (ING1.37-38). ``rates_short_tenor``
-stays out: the source matrix keeps it an optional feasibility candidate with
-no verified seed coverage, so it is neither parsed nor packaged here.
+This shared boundary validates every registered Stage 1 dataset except
+``mf_nav``, whose AMFI daily and MFAPI repair packages have source-specific
+builders. It does not claim that a native collector exists: callers must
+retain source evidence and use a source-specific verifier before publication.
 
 Exactly one provider-native format is parsed by this module: the dated NSCCL
 participant open-interest report CSV
@@ -110,7 +105,23 @@ PACKAGE_E_DATASETS = (
     "bullion_observed",
     "bullion_proxy",
 )
-PACKAGE_E_EXCLUDED_DATASETS = frozenset({"rates_short_tenor"})
+STAGE1_DATASETS = (
+    "mf_scheme_master",
+    "mf_profiles",
+    "mf_aum",
+    "mf_benchmark_map",
+    "mf_ter",
+    "mf_holdings",
+    "mf_lifecycle_events",
+    "equity_master",
+    "equity_eod",
+    "corporate_actions",
+    "equity_lifecycle_events",
+    "index_price",
+    "index_tri",
+    *PACKAGE_E_DATASETS,
+    "rates_short_tenor",
+)
 PACKAGE_E_ROW_LIMIT = 100_000
 PACKAGE_E_LINE_LIMIT = 64 * 1024
 NORMALIZED_MEMBER = "normalized/observations.jsonl"
@@ -190,6 +201,19 @@ def _exact_equals(expected: str, total: int, exponent: int) -> bool:
 
 
 _DIMENSION_FIELDS: dict[str, tuple[str, ...]] = {
+    "mf_scheme_master": ("plan", "option"),
+    "mf_profiles": (),
+    "mf_aum": ("scope",),
+    "mf_benchmark_map": ("benchmark_id", "benchmark_basis"),
+    "mf_ter": ("plan", "option"),
+    "mf_holdings": ("security_id", "isin", "asset_type", "currency"),
+    "mf_lifecycle_events": (),
+    "equity_master": ("exchange", "listing_series"),
+    "equity_eod": ("exchange", "listing_series", "adj_close_basis"),
+    "corporate_actions": ("event_type",),
+    "equity_lifecycle_events": (),
+    "index_price": ("currency", "proxy_for"),
+    "index_tri": ("currency",),
     "flows_cash": (),
     "flows_participant_oi": ("participant", "instrument_category"),
     "flows_fpi_daily": (),
@@ -199,6 +223,7 @@ _DIMENSION_FIELDS: dict[str, tuple[str, ...]] = {
     "sgb_quotes": ("exchange",),
     "sgb_events": ("event_type",),
     "rates_10y": ("tenor", "convention"),
+    "rates_short_tenor": ("tenor", "convention"),
     "fx_rates": ("base", "quote", "base_quantity"),
     "policy_rates": ("rate_type",),
     "cpi": ("population", "geography", "base_year", "seasonal_adjustment"),
@@ -336,17 +361,13 @@ def _sgb_quotes(doc: contract.Document, provider: str) -> None:
                 f"PACKAGE_E_SGB_QUOTE_PRICE: {field} must be positive when supplied"
             )
     if values["turnover_inr"] is not None and Decimal(values["turnover_inr"]) < 0:
-        raise PackageEError(
-            "PACKAGE_E_SGB_QUOTE_TURNOVER: turnover_inr must not be negative"
-        )
+        raise PackageEError("PACKAGE_E_SGB_QUOTE_TURNOVER: turnover_inr must not be negative")
     if (
         values["high"] is not None
         and values["low"] is not None
         and Decimal(values["high"]) < Decimal(values["low"])
     ):
-        raise PackageEError(
-            "PACKAGE_E_SGB_QUOTE_RANGE: high must not be below low"
-        )
+        raise PackageEError("PACKAGE_E_SGB_QUOTE_RANGE: high must not be below low")
     if values["last_trade_date"] is not None and date.fromisoformat(
         values["last_trade_date"]
     ) > date.fromisoformat(doc["observed"]["end"]):
@@ -422,7 +443,20 @@ def _cpi(doc: contract.Document, _provider: str) -> None:
         raise PackageEError("PACKAGE_E_CPI_VALUE: a CPI index value must be positive")
 
 
-PACKAGE_E_FINANCIAL_VALIDATORS: dict[str, Callable[[contract.Document, str], None]] = {
+STAGE1_FINANCIAL_VALIDATORS: dict[str, Callable[[contract.Document, str], None]] = {
+    "mf_scheme_master": _shared_contract_only,
+    "mf_profiles": _shared_contract_only,
+    "mf_aum": _shared_contract_only,
+    "mf_benchmark_map": _shared_contract_only,
+    "mf_ter": _shared_contract_only,
+    "mf_holdings": _shared_contract_only,
+    "mf_lifecycle_events": _shared_contract_only,
+    "equity_master": _shared_contract_only,
+    "equity_eod": _shared_contract_only,
+    "corporate_actions": _shared_contract_only,
+    "equity_lifecycle_events": _shared_contract_only,
+    "index_price": _shared_contract_only,
+    "index_tri": _shared_contract_only,
     "flows_cash": _flows_cash,
     "flows_fpi_daily": _shared_contract_only,
     "flows_participant_oi": _flows_participant_oi,
@@ -432,11 +466,15 @@ PACKAGE_E_FINANCIAL_VALIDATORS: dict[str, Callable[[contract.Document, str], Non
     "sgb_quotes": _sgb_quotes,
     "sgb_events": _sgb_events,
     "rates_10y": _rates_10y,
+    "rates_short_tenor": _shared_contract_only,
     "fx_rates": _shared_contract_only,
     "policy_rates": _policy_rates,
     "cpi": _cpi,
     "bullion_observed": _shared_contract_only,
     "bullion_proxy": _shared_contract_only,
+}
+PACKAGE_E_FINANCIAL_VALIDATORS = {
+    dataset: STAGE1_FINANCIAL_VALIDATORS[dataset] for dataset in PACKAGE_E_DATASETS
 }
 
 _OI_STANDARD_CATEGORIES = frozenset(
@@ -481,13 +519,8 @@ def _require_scope(
     """Bind the manifest to Package E scope and the exact interface versions."""
     contract.manifest(manifest, registry)
     dataset = manifest["dataset_id"]
-    if dataset in PACKAGE_E_EXCLUDED_DATASETS:
-        raise PackageEError(
-            "PACKAGE_E_EXCLUDED_DATASET: rates_short_tenor is an optional candidate, not "
-            "collected here"
-        )
-    if dataset not in PACKAGE_E_FINANCIAL_VALIDATORS:
-        raise PackageEError(f"PACKAGE_E_DATASET: {dataset!r} is not a Package E dataset")
+    if dataset not in STAGE1_FINANCIAL_VALIDATORS:
+        raise PackageEError(f"STAGE1_DATASET: {dataset!r} is not a Stage 1 dataset")
     if (
         manifest["normalization_version"] != NORMALIZATION_VERSION
         or manifest["selection_policy_version"] != SELECTION_POLICY_VERSION
@@ -495,7 +528,7 @@ def _require_scope(
         raise PackageEError(
             "PACKAGE_E_VERSION: exact normalization/selection versions are required"
         )
-    return dataset, PACKAGE_E_FINANCIAL_VALIDATORS[dataset]
+    return dataset, STAGE1_FINANCIAL_VALIDATORS[dataset]
 
 
 def _require_partitions(
@@ -1236,13 +1269,8 @@ def _require_candidate_scope(
     raw_members: Mapping[str, tuple[bytes, str]],
     registry: contract.Document,
 ) -> None:
-    if task.dataset_id in PACKAGE_E_EXCLUDED_DATASETS:
-        raise PackageEError(
-            "PACKAGE_E_EXCLUDED_DATASET: rates_short_tenor is an optional candidate, not "
-            "collected here"
-        )
-    if task.dataset_id not in PACKAGE_E_FINANCIAL_VALIDATORS:
-        raise PackageEError(f"PACKAGE_E_DATASET: {task.dataset_id!r} is not a Package E dataset")
+    if task.dataset_id not in STAGE1_FINANCIAL_VALIDATORS:
+        raise PackageEError(f"STAGE1_DATASET: {task.dataset_id!r} is not a Stage 1 dataset")
     if kind not in {"baseline", "correction", "delta"}:
         raise PackageEError(
             "PACKAGE_E_KIND: this builder emits baseline, correction or delta packages"
