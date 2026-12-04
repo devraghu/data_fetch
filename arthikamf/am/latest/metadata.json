@@ -1,6 +1,6 @@
 {
-  "fetched_at_utc": "2026-12-03T16:04:40+00:00",
-  "report_date": "02-Dec-2026",
+  "fetched_at_utc": "2026-12-04T19:47:56+00:00",
+  "report_date": "04-Dec-2026",
   "runner": "github-actions",
   "sources": {
     "navall": {
@@ -8,9 +8,9 @@
       "final_url": "https://portal.amfiindia.com/spages/NAVAll.txt",
       "status_code": 200,
       "content_type": "text/plain",
-      "bytes": 1534622,
+      "bytes": 1534898,
       "saved_path": "arthikamf/am/latest/raw/NAVAll.txt",
-      "sha256": "e0c6cf84445e2d77175f8e1e007d59502ab22c45a167ec58ac7abfb40b1b5e8d",
+      "sha256": "964fb6ea77db08055dfcb47d90bda7c9f13cd3c7087f0ccde113b5952ffaaa3d",
       "error": null
     },
     "aum_average_aum": {
@@ -120,7 +120,7 @@
       "content_type": "application/json",
       "bytes": 2611,
       "saved_path": "arthikamf/am/latest/fund_performance/filters.json",
-      "sha256": "2de1a450cb62da01aa9e770d0667255e58471d24a550c3577dd60794261d9a2f",
+      "sha256": "7c611010f6c29957355efdb4d2549e222b878d0ff5b888bdc4d252e32a5d1d4d",
       "error": null
     },
     "fund_performance_is_holiday": {
@@ -148,9 +148,9 @@
       "final_url": "https://www.amfiindia.com/gateway/pollingsebi/api/amfi/fundperformance",
       "status_code": 200,
       "content_type": "application/json",
-      "bytes": 54013,
+      "bytes": 81,
       "saved_path": "arthikamf/am/latest/fund_performance/data/maturity_1_category_1_subcategory_1_mfid_0.json",
-      "sha256": "128a17add018478985b5d35ec5b93f5846b0af4ead70da935744ae711080f522",
+      "sha256": "a1c00d0752481657b86f520170fadd598b88464d9787fae38f528d5131f02b65",
       "error": null
     },
     "fund_performance_maturity_1_category_1_subcategory_2_mfid_0": {
@@ -158,9 +158,9 @@
       "final_url": "https://www.amfiindia.com/gateway/pollingsebi/api/amfi/fundperformance",
       "status_code": 200,
       "content_type": "application/json",
-      "bytes": 57053,
+      "bytes": 81,
       "saved_path": "arthikamf/am/latest/fund_performance/data/maturity_1_category_1_subcategory_2_mfid_0.json",
-      "sha256": "d9cc3cb00db7b3788fc513243be784de4b3ec64108eda4e5fb57733b831a0b6a",
+      "sha256": "a1c00d0752481657b86f520170fadd598b88464d9787fae38f528d5131f02b65",
       "error": null
     },
     "fund_performance_maturity_1_category_1_subcategory_3_mfid_0": {
@@ -168,9 +168,9 @@
       "final_url": "https://www.amfiindia.com/gateway/pollingsebi/api/amfi/fundperformance",
       "status_code": 200,
       "content_type": "application/json",
-      "bytes": 71176,
+      "bytes": 81,
       "saved_path": "arthikamf/am/latest/fund_performance/data/maturity_1_category_1_subcategory_3_mfid_0.json",
-      "sha256": "cbc2632e8abdffd2d90d13f31e6fc4b40a9b1d2e6bf6d2fc22c5c4f29780651c",
+      "sha256": "a1c00d0752481657b86f520170fadd598b88464d9787fae38f528d5131f02b65",
       "error": null
     },
     "fund_performance_maturity_1_category_1_subcategory_4_mfid_0": {
@@ -178,9 +178,9 @@
       "final_url": "https://www.amfiindia.com/gateway/pollingsebi/api/amfi/fundperformance",
       "status_code": 200,
       "content_type": "application/json",
-      "bytes": 50421,
+      "bytes": 81,
       "saved_path": "arthikamf/am/latest/fund_performance/data/maturity_1_category_1_subcategory_4_mfid_0.json",
-      "sha256": "50b293354c61a55341ae5858156bdcbb1012aad7f9b61616af495ee18691d5ce",
+      "sha256": "a1c00d0752481657b86f520170fadd598b88464d9787fae38f528d5131f02b65",
       "error": null
     },
     "fund_performance_maturity_1_category_1_subcategory_5_mfid_0": {
@@ -188,9 +188,9 @@
       "final_url": "https://www.amfiindia.com/gateway/pollingsebi/api/amfi/fundperformance",
       "status_code": 200,
       "content_type": "application/json",
-      "bytes": 52189,
+      "bytes": 81,
       "saved_path": "arthikamf/am/latest/fund_performance/data/maturity_1_category_1_subcategory_5_mfid_0.json",
-      "sha256": "bcc1c0706f2129e5438d52d9919bcad1fc5ae58dda6e29032abdcd335cf7e58e",
+      "sha256": "a1c00d0752481657b86f520170fadd598b88464d9787fae38f528d5131f02b65",
       "error": null
     },
     "fund_performance_maturity_1_category_1_subcategory_6_mfid_0": {
@@ -198,9 +198,9 @@
       "final_url": "https://www.amfiindia.com/gateway/pollingsebi/api/amfi/fundperformance",
       "status_code": 200,
       "content_type": "application/json",
-      "bytes": 56103,
+      "bytes": 81,
       "saved_path": "arthikamf/am/latest/fund_performance/data/maturity_1_category_1_subcategory_6_mfid_0.json",
-      "sha256": "48f401d58ae9836de53d061019dd111a0a71aa148efc1d64d8dd428fed196612",
+      "sha256": "a1c00d0752481657b86f520170fadd598b88464d9787fae38f528d5131f02b65",
       "error": null
     },
     "fund_performance_maturity_1_category_1_subcategory_7_mfid_0": {
@@ -208,9 +208,9 @@
       "final_url": "https://www.amfiindia.com/gateway/pollingsebi/api/amfi/fundperformance",
       "status_code": 200,
       "content_type": "application/json",
-      "bytes": 35303,
+      "bytes": 81,
       "saved_path": "arthikamf/am/latest/fund_performance/data/maturity_1_category_1_subcategory_7_mfid_0.json",
-      "sha256": "18f3e4cdc8bd8f8b8e9a2c85df99026f6212ef06db8bf252a39d0cd99b2ea64f",
+      "sha256": "a1c00d0752481657b86f520170fadd598b88464d9787fae38f528d5131f02b65",
       "error": null
     },
     "fund_performance_maturity_1_category_1_subcategory_8_mfid_0": {
@@ -218,9 +218,9 @@
       "final_url": "https://www.amfiindia.com/gateway/pollingsebi/api/amfi/fundperformance",
       "status_code": 200,
       "content_type": "application/json",
-      "bytes": 59432,
+      "bytes": 81,
       "saved_path": "arthikamf/am/latest/fund_performance/data/maturity_1_category_1_subcategory_8_mfid_0.json",
-      "sha256": "65541b5fe5e2df250c98d2da58fcb4ce4ad5e6467def1ea80fc65e1414e782fd",
+      "sha256": "a1c00d0752481657b86f520170fadd598b88464d9787fae38f528d5131f02b65",
       "error": null
     },
     "fund_performance_maturity_1_category_1_subcategory_9_mfid_0": {
@@ -228,9 +228,9 @@
       "final_url": "https://www.amfiindia.com/gateway/pollingsebi/api/amfi/fundperformance",
       "status_code": 200,
       "content_type": "application/json",
-      "bytes": 7548,
+      "bytes": 81,
       "saved_path": "arthikamf/am/latest/fund_performance/data/maturity_1_category_1_subcategory_9_mfid_0.json",
-      "sha256": "edbcf38bbbd2dadd465c05566467f8fa927f2d23554c01067333383eb9a91e0b",
+      "sha256": "a1c00d0752481657b86f520170fadd598b88464d9787fae38f528d5131f02b65",
       "error": null
     },
     "fund_performance_maturity_1_category_1_subcategory_10_mfid_0": {
@@ -238,9 +238,9 @@
       "final_url": "https://www.amfiindia.com/gateway/pollingsebi/api/amfi/fundperformance",
       "status_code": 200,
       "content_type": "application/json",
-      "bytes": 18309,
+      "bytes": 81,
       "saved_path": "arthikamf/am/latest/fund_performance/data/maturity_1_category_1_subcategory_10_mfid_0.json",
-      "sha256": "f5110c6506d2a3a4d04aef27afd2734deee12ba8d8085ab502a3017b503bd020",
+      "sha256": "a1c00d0752481657b86f520170fadd598b88464d9787fae38f528d5131f02b65",
       "error": null
     },
     "fund_performance_maturity_1_category_1_subcategory_11_mfid_0": {
@@ -248,9 +248,9 @@
       "final_url": "https://www.amfiindia.com/gateway/pollingsebi/api/amfi/fundperformance",
       "status_code": 200,
       "content_type": "application/json",
-      "bytes": 43306,
+      "bytes": 81,
       "saved_path": "arthikamf/am/latest/fund_performance/data/maturity_1_category_1_subcategory_11_mfid_0.json",
-      "sha256": "7e635a743255d014294e2e6997116ca4fb41757cb40125196b531d5af471afca",
+      "sha256": "a1c00d0752481657b86f520170fadd598b88464d9787fae38f528d5131f02b65",
       "error": null
     },
     "fund_performance_maturity_1_category_1_subcategory_12_mfid_0": {
@@ -258,9 +258,9 @@
       "final_url": "https://www.amfiindia.com/gateway/pollingsebi/api/amfi/fundperformance",
       "status_code": 200,
       "content_type": "application/json",
-      "bytes": 335139,
+      "bytes": 81,
       "saved_path": "arthikamf/am/latest/fund_performance/data/maturity_1_category_1_subcategory_12_mfid_0.json",
-      "sha256": "69f189e7c2230b78a28a23172480fd7cd8345492800fc43746081db6b27c7407",
+      "sha256": "a1c00d0752481657b86f520170fadd598b88464d9787fae38f528d5131f02b65",
       "error": null
     },
     "fund_performance_maturity_1_category_1_subcategory_44_mfid_0": {
@@ -268,9 +268,9 @@
       "final_url": "https://www.amfiindia.com/gateway/pollingsebi/api/amfi/fundperformance",
       "status_code": 200,
       "content_type": "application/json",
-      "bytes": 7448,
+      "bytes": 81,
       "saved_path": "arthikamf/am/latest/fund_performance/data/maturity_1_category_1_subcategory_44_mfid_0.json",
-      "sha256": "4442df900f9f82d61e5299cc3bc74c07608c0eb7635371835b951557655b0b1e",
+      "sha256": "a1c00d0752481657b86f520170fadd598b88464d9787fae38f528d5131f02b65",
       "error": null
     },
     "fund_performance_maturity_1_category_1_subcategory_45_mfid_0": {
@@ -278,9 +278,9 @@
       "final_url": "https://www.amfiindia.com/gateway/pollingsebi/api/amfi/fundperformance",
       "status_code": 200,
       "content_type": "application/json",
-      "bytes": 39045,
+      "bytes": 81,
       "saved_path": "arthikamf/am/latest/fund_performance/data/maturity_1_category_1_subcategory_45_mfid_0.json",
-      "sha256": "42a3f196b3d156693fe953eee6c3dd744cd0617f9b2ee83e8f13dd9a6897e9a2",
+      "sha256": "a1c00d0752481657b86f520170fadd598b88464d9787fae38f528d5131f02b65",
       "error": null
     }
   },
