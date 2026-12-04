@@ -171,6 +171,9 @@ def test_data_checkout_rejects_untrusted_or_dirty_state(
 def test_publish_is_immutable_reuses_timestamps_and_reads_back(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # Publication resolves the trusted collector checkout from the working
+    # directory; the installed-wheel CI job starts pytest in a temporary dir.
+    monkeypatch.chdir(Path(__file__).resolve().parents[1])
     checkout = init_data_checkout(tmp_path)
     monkeypatch.setattr(
         "market_data.source_publication._repository_is_trusted", lambda _: True
