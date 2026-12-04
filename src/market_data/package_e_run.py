@@ -25,6 +25,13 @@ from market_data.amfi_metadata_package import (
 from market_data.artifacts import BlobStore
 from market_data.collector import CandidatePackage, DateRange, TaskKey
 from market_data.contracts_v1 import Document
+from market_data.corporate_actions_package import (
+    BSE_CORPORATE_ACTIONS_SOURCE_REF,
+    NSE_CORPORATE_ACTIONS_SOURCE_REF,
+    collect_corporate_actions_candidate,
+    default_corporate_actions_window,
+    verify_corporate_actions_candidate,
+)
 from market_data.equity_eod_package import (
     BSE_EQUITY_EOD_SOURCE_REF,
     NSE_EQUITY_EOD_SOURCE_REF,
@@ -172,6 +179,8 @@ SEED_BUILDERS = {
     "sgb_cashflow_seed": build_sgb_cashflow_seed_candidate,
 }
 _NATIVE_VERIFIERS: dict[str, Callable[[Document, dict[str, bytes], Document], None]] = {
+    NSE_CORPORATE_ACTIONS_SOURCE_REF: verify_corporate_actions_candidate,
+    BSE_CORPORATE_ACTIONS_SOURCE_REF: verify_corporate_actions_candidate,
     NSE_EQUITY_EOD_SOURCE_REF: verify_equity_eod_candidate,
     BSE_EQUITY_EOD_SOURCE_REF: verify_equity_eod_candidate,
     NSE_EQUITY_MASTER_SOURCE_REF: lambda doc,
@@ -270,6 +279,8 @@ def default_collection_window(lane: str, today: date) -> DateRange:
         "trendlyne_ter",
     }:
         return DateRange(today, today)
+    if lane in {"nse_corporate_actions", "bse_corporate_actions"}:
+        return default_corporate_actions_window(today)
     if lane == "trendlyne_holdings":
         month_index = today.year * 12 + today.month - 1 - 11
         year, month = divmod(month_index, 12)
@@ -568,6 +579,8 @@ def collect_candidate(
                 "nse_equity_master",
                 "nse_equity_eod",
                 "bse_equity_eod",
+                "nse_corporate_actions",
+                "bse_corporate_actions",
             }
             else datetime.now(UTC).date()
         )
@@ -600,6 +613,15 @@ def collect_candidate(
         return collect_equity_eod_candidate(
             store,
             exchange="NSE" if lane == "nse_equity_eod" else "BSE",
+            requested=window,
+            collector_commit=collector_commit,
+            registry=registry,
+            open_response=open_response,
+        )
+    if lane in {"nse_corporate_actions", "bse_corporate_actions"}:
+        return collect_corporate_actions_candidate(
+            store,
+            exchange="NSE" if lane == "nse_corporate_actions" else "BSE",
             requested=window,
             collector_commit=collector_commit,
             registry=registry,

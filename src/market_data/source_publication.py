@@ -126,6 +126,18 @@ SOURCE_LANES: dict[str, SourceLane] = {
         "bse_cm_equity_bhavcopy_csv",
         acquisition_route="github",
     ),
+    "nse_corporate_actions": _lane(
+        "corporate_actions",
+        "nse",
+        "nse_corporate_actions_api_json",
+        acquisition_route="github",
+    ),
+    "bse_corporate_actions": _lane(
+        "corporate_actions",
+        "bse",
+        "bse_corporate_actions_forthcoming_json",
+        acquisition_route="github",
+    ),
     "nsdl_fpi": _lane(
         "flows_fpi_monthly",
         "nsdl",
@@ -302,6 +314,8 @@ def default_source_window(lane: str, today: date | None = None) -> DateRange:
                 "nse_equity_master",
                 "nse_equity_eod",
                 "bse_equity_eod",
+                "nse_corporate_actions",
+                "bse_corporate_actions",
             }
             else datetime.now(UTC).date()
         )

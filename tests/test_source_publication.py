@@ -23,6 +23,14 @@ from market_data.amfi_metadata_package import (
 from market_data.amfi_nav_package import build_amfi_nav_baseline
 from market_data.artifacts import BlobStore
 from market_data.collector import CandidatePackage, CollectorError, DateRange, load_registry
+from market_data.corporate_actions_package import (
+    BSE_CORPORATE_ACTIONS_RAW_MEMBER,
+    BSE_CORPORATE_ACTIONS_REQUEST_MEMBER,
+    BSE_CORPORATE_ACTIONS_SOURCE_REF,
+    NSE_CORPORATE_ACTIONS_RAW_MEMBER,
+    NSE_CORPORATE_ACTIONS_SOURCE_REF,
+    verify_corporate_actions_candidate,
+)
 from market_data.nse_equity_master_package import (
     NSE_EQUITY_MASTER_URL,
     collect_nse_equity_master_candidate,
@@ -273,8 +281,8 @@ def init_data_checkout(tmp_path: Path) -> Path:
 
 
 def test_source_lane_allowlist_and_grants_are_fixed() -> None:
-    assert len(SOURCE_LANES) == 35
-    assert len(SOURCE_GRANTS) == 30
+    assert len(SOURCE_LANES) == 37
+    assert len(SOURCE_GRANTS) == 32
     assert SOURCE_LANES["amfi_scheme_master"].task.acquisition_route == "github"
     assert SOURCE_LANES["amfi_aum"].task.acquisition_route == "github"
     assert SOURCE_LANES["amfi_benchmark_map"].task.acquisition_route == "github"
@@ -284,6 +292,17 @@ def test_source_lane_allowlist_and_grants_are_fixed() -> None:
     assert SOURCE_LANES["nse_equity_master"].task.acquisition_route == "github"
     assert SOURCE_LANES["nse_equity_eod"].task.fields()["provider_id"] == "nse"
     assert SOURCE_LANES["bse_equity_eod"].task.fields()["provider_id"] == "bse"
+    assert SOURCE_LANES["nse_corporate_actions"].task.fields() == {
+        "dataset_id": "corporate_actions",
+        "provider_id": "nse",
+        "acquisition_route": "github",
+    }
+    assert SOURCE_LANES["bse_corporate_actions"].task.fields()["provider_id"] == "bse"
+    assert REGISTRY["dataset_fields"]["corporate_actions"][1:4] == [
+        "event",
+        "corporate_action",
+        "mixed_disclosure",
+    ]
     with pytest.raises(SourcePublicationError, match="SOURCE_LANE_NOT_ALLOWED"):
         default_source_window("arbitrary_url")
 
@@ -310,6 +329,285 @@ def test_trendlyne_default_windows_are_current_or_bounded_monthly_overlap() -> N
 def test_nse_equity_master_default_window_is_current_snapshot() -> None:
     today = date(2026, 12, 4)
     assert default_source_window("nse_equity_master", today) == DateRange(today, today)
+
+
+def test_corporate_action_defaults_are_current_date_anchored_and_bounded() -> None:
+    today = date(2026, 12, 4)
+    window = DateRange(today - timedelta(days=29), today)
+    assert default_source_window("nse_corporate_actions", today) == window
+    assert default_source_window("bse_corporate_actions", today) == window
+    from market_data.package_e_run import default_collection_window
+
+    assert default_collection_window("nse_corporate_actions", today) == window
+    assert default_collection_window("bse_corporate_actions", today) == window
+
+
+def _action_response_fixtures(fixtures: dict[str, bytes], calls: list[str]):
+    class FixtureResponse:
+        status = 200
+
+        def __init__(self, content: bytes):
+            self.content = content
+            self.remaining = content
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+        def getheader(self, name: str):
+            if name == "Content-Type":
+                return "application/json; charset=utf-8"
+            if name == "Content-Length":
+                return str(len(self.content))
+            return None
+
+        def read1(self, size: int):
+            content, self.remaining = self.remaining[:size], self.remaining[size:]
+            return content
+
+        def close(self):
+            return None
+
+    def open_fixture(url: str, _headers, _timeout):
+        calls.append(url)
+        return FixtureResponse(fixtures[url])
+
+    return open_fixture
+
+
+def test_nse_corporate_actions_keep_same_date_events_and_unknown_revision_status(
+    tmp_path: Path,
+) -> None:
+    from market_data.package_e_run import collect_candidate
+
+    requested = DateRange(date(2026, 12, 10), date(2026, 12, 12))
+    url = (
+        "https://www.nseindia.in/api/corporates-corporateActions?index=equities"
+        "&from_date=10-12-2026&to_date=12-12-2026"
+    )
+    raw = encode(
+        [
+            {
+                "symbol": "M&M",
+                "comp": "Mahindra and Mahindra Limited",
+                "isin": "INE234A01025",
+                "series": "EQ",
+                "exDate": "10-Dec-2026",
+                "recDate": "11-Dec-2026",
+                "subject": "Interim Dividend - Rs 10.00 Per Share",
+            },
+            {
+                "symbol": "M&M",
+                "isin": "INE234A01025",
+                "series": "EQ",
+                "exDate": "10-Dec-2026",
+                "recDate": "11-Dec-2026",
+                "subject": "Bonus issue in the ratio of 1:2",
+            },
+            {
+                "symbol": "M&M",
+                "isin": "INE234A01025",
+                "series": "EQ",
+                "exDate": "10-Dec-2026",
+                "recDate": "11-Dec-2026",
+                "subject": "Bonus issue in either ratio 1:2 or 2:5",
+            },
+            {
+                "symbol": "M&M",
+                "isin": "INE234A01025",
+                "series": "EQ",
+                "exDate": "12-Dec-2026",
+                "recDate": "",
+                "subject": "Cancelled dividend; rescheduled to 12-Dec-2026",
+            },
+        ]
+    )
+    calls: list[str] = []
+    candidate = collect_candidate(
+        BlobStore(tmp_path / "cache"),
+        lane="nse_corporate_actions",
+        window=requested,
+        collector_commit="c" * 40,
+        registry=REGISTRY,
+        open_response=_action_response_fixtures({url: raw}, calls),
+    )
+    rows = rows_from_jsonl(candidate.members[NORMALIZED_MEMBER])
+    assert calls == [url]
+    assert len(rows) == 4
+    assert len({row["observation_key"] for row in rows}) == 4
+    dividend = next(row for row in rows if row["values"]["event_type"] == "dividend")
+    bonus = next(
+        row for row in rows if row["values"]["purpose"] == "Bonus issue in the ratio of 1:2"
+    )
+    ambiguous = next(row for row in rows if "either ratio" in row["values"]["purpose"])
+    cancelled = next(row for row in rows if "Cancelled" in row["values"]["purpose"])
+    assert dividend["values"]["amount"] == "10.00"
+    assert dividend["values"]["currency"] == "INR"
+    assert bonus["values"]["ratio"] == {"new": "1", "old": "2"}
+    assert ambiguous["values"]["ratio"] is None
+    assert cancelled["values"]["event_status"] == "unknown"
+    assert all(row["revision"] == 0 and row["revision_status"] == "unknown" for row in rows)
+    assert all(row["values"]["announced_on"] is None for row in rows)
+    assert candidate.manifest["source_ref"] == NSE_CORPORATE_ACTIONS_SOURCE_REF
+    assert candidate.members[NSE_CORPORATE_ACTIONS_RAW_MEMBER] == raw
+    public = public_candidate(candidate, lane="nse_corporate_actions", registry=REGISTRY)
+    verify_corporate_actions_candidate(public.manifest, public.members, REGISTRY)
+    assert public.manifest["provider_id"] == "nse"
+
+    tampered = dict(candidate.members)
+    tampered[NORMALIZED_MEMBER] = tampered[NORMALIZED_MEMBER].replace(
+        b"event_status", b"event_statux", 1
+    )
+    with pytest.raises(SourcePublicationError, match="SOURCE_EVIDENCE_VERIFICATION_FAILED"):
+        public_candidate(
+            CandidatePackage(candidate.manifest, tampered),
+            lane="nse_corporate_actions",
+            registry=REGISTRY,
+        )
+
+
+def test_bse_corporate_actions_keep_forthcoming_rows_outside_query_window(
+    tmp_path: Path,
+) -> None:
+    from market_data.package_e_run import collect_candidate
+
+    requested = DateRange(date(2026, 11, 16), date(2026, 11, 19))
+    url = (
+        "https://api.bseindia.com/BseIndiaAPI/api/DefaultData/w?"
+        "ddlcategorys=E&ddlindustrys=&segment=0&strSearch=D"
+        "&Fdate=20261116&TDate=20261119"
+    )
+    raw = encode(
+        [
+            {
+                "scrip_code": 544448,
+                "short_name": "SYNTHA",
+                "Ex_date": "23 Nov 2026",
+                "Purpose": "Interim Dividend - Rs. - 0.0200",
+                "RD_Date": "23 Nov 2026",
+                "BCRD_FROM": "",
+                "BCRD_TO": "",
+                "ND_START_DATE": "23 Nov 2026",
+                "ND_END_DATE": "23 Nov 2026",
+                "payment_date": "",
+                "exdate": "20261123",
+                "long_name": "Synthetic A Ltd",
+            },
+            {
+                "scrip_code": "500002",
+                "short_name": "SYNTHB",
+                "Ex_date": "10 Dec 2026",
+                "Purpose": "Bonus issue in ratio 1:1",
+                "RD_Date": "10 Dec 2026",
+                "payment_date": "",
+                "exdate": "20261210",
+            },
+        ]
+    )
+    calls: list[str] = []
+    candidate = collect_candidate(
+        BlobStore(tmp_path / "cache"),
+        lane="bse_corporate_actions",
+        window=requested,
+        collector_commit="c" * 40,
+        registry=REGISTRY,
+        open_response=_action_response_fixtures({url: raw}, calls),
+    )
+    rows = rows_from_jsonl(candidate.members[NORMALIZED_MEMBER])
+    partition = candidate.manifest["partitions"][0]
+    assert calls == [url]
+    assert len(rows) == 2
+    assert {row["values"]["ex_date"] for row in rows} == {
+        "2026-11-23",
+        "2026-12-10",
+    }
+    assert partition["expected_range"] == {
+        "start": "2026-11-16",
+        "end": "2026-12-10",
+    }
+    assert partition["missing"] == [{"start": "2026-11-16", "end": "2026-11-19"}]
+    assert partition["state"] == "partial"
+    assert all(row["values"]["event_status"] == "unknown" for row in rows)
+    assert all(row["values"]["payment_date"] is None for row in rows)
+    assert rows[0]["values"]["amount"] is None
+    assert candidate.manifest["source_ref"] == BSE_CORPORATE_ACTIONS_SOURCE_REF
+    request_member = candidate.members[BSE_CORPORATE_ACTIONS_REQUEST_MEMBER]
+    assert json.loads(request_member)["query_window"] == requested.fields()
+    assert candidate.members[BSE_CORPORATE_ACTIONS_RAW_MEMBER] == raw
+    public = public_candidate(candidate, lane="bse_corporate_actions", registry=REGISTRY)
+    verify_corporate_actions_candidate(public.manifest, public.members, REGISTRY)
+    assert public.manifest["provider_id"] == "bse"
+
+
+@pytest.mark.parametrize(
+    ("lane", "window", "url", "bad_body"),
+    [
+        (
+            "nse_corporate_actions",
+            DateRange(date(2026, 12, 4), date(2026, 12, 4)),
+            "https://www.nseindia.in/api/corporates-corporateActions?index=equities"
+            "&from_date=04-12-2026&to_date=04-12-2026",
+            b"[]",
+        ),
+        (
+            "nse_corporate_actions",
+            DateRange(date(2026, 12, 4), date(2026, 12, 4)),
+            "https://www.nseindia.in/api/corporates-corporateActions?index=equities"
+            "&from_date=04-12-2026&to_date=04-12-2026",
+            b"{bad json",
+        ),
+        (
+            "bse_corporate_actions",
+            DateRange(date(2026, 12, 4), date(2026, 12, 4)),
+            "https://api.bseindia.com/BseIndiaAPI/api/DefaultData/w?"
+            "ddlcategorys=E&ddlindustrys=&segment=0&strSearch=D"
+            "&Fdate=20261204&TDate=20261204",
+            b"[]",
+        ),
+        (
+            "bse_corporate_actions",
+            DateRange(date(2026, 12, 4), date(2026, 12, 4)),
+            "https://api.bseindia.com/BseIndiaAPI/api/DefaultData/w?"
+            "ddlcategorys=E&ddlindustrys=&segment=0&strSearch=D"
+            "&Fdate=20261204&TDate=20261204",
+            b"{bad json",
+        ),
+    ],
+)
+def test_corporate_action_empty_or_malformed_json_is_rejected(
+    tmp_path: Path, lane: str, window: DateRange, url: str, bad_body: bytes
+) -> None:
+    from market_data.package_e_run import collect_candidate
+
+    with pytest.raises(FetchError, match="INVALID_RESPONSE"):
+        collect_candidate(
+            BlobStore(tmp_path / lane),
+            lane=lane,
+            window=window,
+            collector_commit="c" * 40,
+            registry=REGISTRY,
+            open_response=_action_response_fixtures({url: bad_body}, []),
+        )
+
+
+@pytest.mark.parametrize("lane", ["nse_corporate_actions", "bse_corporate_actions"])
+def test_corporate_action_operator_window_is_limited_to_30_calendar_days(
+    tmp_path: Path, lane: str
+) -> None:
+    from market_data.package_e_run import collect_candidate
+
+    start = date(2026, 11, 1)
+    with pytest.raises(CollectorError, match="CORPORATE_ACTIONS_RECOVERY_WINDOW"):
+        collect_candidate(
+            BlobStore(tmp_path / lane),
+            lane=lane,
+            window=DateRange(start, start + timedelta(days=30)),
+            collector_commit="c" * 40,
+            registry=REGISTRY,
+            open_response=lambda *_args: pytest.fail("invalid range must fail before network I/O"),
+        )
 
 
 def test_nse_equity_master_collector_rebuilds_verbatim_symbols_from_csv(
