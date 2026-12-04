@@ -108,6 +108,12 @@ SOURCE_LANES: dict[str, SourceLane] = {
         collector="trendlyne_metadata",
         acquisition_route="github",
     ),
+    "nse_equity_master": _lane(
+        "equity_master",
+        "nse",
+        "nse_equity_master_list_csv",
+        acquisition_route="github",
+    ),
     "nsdl_fpi": _lane(
         "flows_fpi_monthly",
         "nsdl",
@@ -281,6 +287,7 @@ def default_source_window(lane: str, today: date | None = None) -> DateRange:
                 "trendlyne_profiles",
                 "trendlyne_ter",
                 "trendlyne_holdings",
+                "nse_equity_master",
             }
             else datetime.now(UTC).date()
         )

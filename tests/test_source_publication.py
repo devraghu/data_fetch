@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import subprocess
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -23,6 +23,11 @@ from market_data.amfi_metadata_package import (
 from market_data.amfi_nav_package import build_amfi_nav_baseline
 from market_data.artifacts import BlobStore
 from market_data.collector import CandidatePackage, CollectorError, DateRange, load_registry
+from market_data.nse_equity_master_package import (
+    NSE_EQUITY_MASTER_URL,
+    collect_nse_equity_master_candidate,
+    verify_nse_equity_master_candidate,
+)
 from market_data.package_e import NORMALIZED_MEMBER, rows_from_jsonl
 from market_data.package_e_run import collect_candidate
 from market_data.packages import encode
@@ -83,6 +88,12 @@ BENCHMARK_HTML = b"""<!doctype html>
 TRENDLYNE_AMC_URL = "https://trendlyne.com/mutual-fund/amc/101/360-one-asset-management-limited/"
 TRENDLYNE_SCHEME_URL = "https://trendlyne.com/mutual-fund/nav/1234/sample-scheme/"
 TRENDLYNE_FETCHED_AT = datetime(2026, 12, 4, 6, tzinfo=UTC)
+NSE_EQUITY_MASTER_CSV = (
+    b"SYMBOL,NAME OF COMPANY,SERIES,DATE OF LISTING,PAID UP VALUE,MARKET LOT,"
+    b"ISIN NUMBER,FACE VALUE\n"
+    b"M&M,MAHINDRA AND MAHINDRA LTD,EQ,01-Jan-2001,5,1,,5\n"
+    b"TESTCO,TEST COMPANY LIMITED,BE,02-Feb-2002,10,1,,10\n"
+)
 
 
 def trendlyne_page_html() -> bytes:
@@ -262,14 +273,15 @@ def init_data_checkout(tmp_path: Path) -> Path:
 
 
 def test_source_lane_allowlist_and_grants_are_fixed() -> None:
-    assert len(SOURCE_LANES) == 32
-    assert len(SOURCE_GRANTS) == 27
+    assert len(SOURCE_LANES) == 33
+    assert len(SOURCE_GRANTS) == 28
     assert SOURCE_LANES["amfi_scheme_master"].task.acquisition_route == "github"
     assert SOURCE_LANES["amfi_aum"].task.acquisition_route == "github"
     assert SOURCE_LANES["amfi_benchmark_map"].task.acquisition_route == "github"
     assert SOURCE_LANES["trendlyne_profiles"].task.acquisition_route == "github"
     assert SOURCE_LANES["trendlyne_ter"].task.acquisition_route == "github"
     assert SOURCE_LANES["trendlyne_holdings"].task.acquisition_route == "github"
+    assert SOURCE_LANES["nse_equity_master"].task.acquisition_route == "github"
     with pytest.raises(SourcePublicationError, match="SOURCE_LANE_NOT_ALLOWED"):
         default_source_window("arbitrary_url")
 
@@ -291,6 +303,97 @@ def test_trendlyne_default_windows_are_current_or_bounded_monthly_overlap() -> N
     assert default_source_window("trendlyne_profiles", today) == DateRange(today, today)
     assert default_source_window("trendlyne_ter", today) == DateRange(today, today)
     assert default_source_window("trendlyne_holdings", today) == DateRange(date(2026, 1, 1), today)
+
+
+def test_nse_equity_master_default_window_is_current_snapshot() -> None:
+    today = date(2026, 12, 4)
+    assert default_source_window("nse_equity_master", today) == DateRange(today, today)
+
+
+def test_nse_equity_master_collector_rebuilds_verbatim_symbols_from_csv(
+    tmp_path: Path,
+) -> None:
+    class FixtureResponse:
+        status = 200
+
+        def __init__(self) -> None:
+            self.content = NSE_EQUITY_MASTER_CSV
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+        def getheader(self, name: str):
+            if name == "Content-Type":
+                return "text/csv; charset=utf-8"
+            if name == "Content-Length":
+                return str(len(self.content))
+            return None
+
+        def read1(self, size: int):
+            content, self.content = self.content[:size], self.content[size:]
+            return content
+
+        def close(self):
+            return None
+
+    calls: list[str] = []
+
+    def open_fixture(url: str, _headers, _timeout):
+        calls.append(url)
+        return FixtureResponse()
+
+    today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
+    candidate = collect_candidate(
+        BlobStore(tmp_path / "cache"),
+        lane="nse_equity_master",
+        window=DateRange(today, today),
+        collector_commit="c" * 40,
+        registry=REGISTRY,
+        open_response=open_fixture,
+    )
+    rows = rows_from_jsonl(candidate.members[NORMALIZED_MEMBER])
+    assert calls == [NSE_EQUITY_MASTER_URL]
+    assert {row["values"]["symbol"] for row in rows} == {"M&M", "TESTCO"}
+    assert all(row["values"]["effective_from"] is None for row in rows)
+    assert REGISTRY["dataset_fields"]["equity_master"][-1].find("symbol:text") >= 0
+    verify_nse_equity_master_candidate(candidate.manifest, candidate.members, REGISTRY)
+    public = public_candidate(candidate, lane="nse_equity_master", registry=REGISTRY)
+    assert public.manifest["classification"] == "public_eligible"
+
+    tampered = dict(candidate.members)
+    tampered[NORMALIZED_MEMBER] = tampered[NORMALIZED_MEMBER].replace(b"M&M", b"OTHER")
+    with pytest.raises(SourcePublicationError, match="SOURCE_EVIDENCE_VERIFICATION_FAILED"):
+        public_candidate(
+            CandidatePackage(candidate.manifest, tampered),
+            lane="nse_equity_master",
+            registry=REGISTRY,
+        )
+
+
+def test_nse_equity_master_rejects_bad_schema_duplicates_and_history(tmp_path: Path) -> None:
+    def open_unexpected(*_args):
+        pytest.fail("unavailable historical requests must fail before network acquisition")
+
+    today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
+    with pytest.raises(CollectorError, match="NSE_EQUITY_MASTER_CURRENT_SNAPSHOT_ONLY"):
+        collect_nse_equity_master_candidate(
+            BlobStore(tmp_path / "cache"),
+            requested=DateRange(today - timedelta(days=1), today - timedelta(days=1)),
+            collector_commit="c" * 40,
+            registry=REGISTRY,
+            open_response=open_unexpected,
+        )
+    from market_data.nse_equity_master_package import parse_nse_equity_master
+
+    with pytest.raises(CollectorError, match="NSE_EQUITY_MASTER_SCHEMA_MISMATCH"):
+        parse_nse_equity_master(b"SYMBOL,OTHER\nABC,Company\n")
+    with pytest.raises(CollectorError, match="NSE_EQUITY_MASTER_DUPLICATE_LISTING"):
+        parse_nse_equity_master(
+            NSE_EQUITY_MASTER_CSV + NSE_EQUITY_MASTER_CSV.splitlines()[1] + b"\n"
+        )
 
 
 def test_trendlyne_profile_and_ter_rows_keep_unknown_fields_null() -> None:
@@ -699,6 +802,24 @@ def test_trendlyne_transport_allows_only_fixed_dynamic_routes() -> None:
     ]:
         with pytest.raises(FetchError, match="UNTRUSTED_URL"):
             _trusted_host(url, hosts, package_e_query=route)
+
+
+def test_nse_equity_master_transport_allows_only_the_fixed_csv() -> None:
+    hosts = frozenset({"archives.nseindia.com"})
+    assert (
+        _trusted_host(
+            NSE_EQUITY_MASTER_URL,
+            hosts,
+            package_e_query="nse_equity_master",
+        )
+        == "archives.nseindia.com"
+    )
+    with pytest.raises(FetchError, match="UNTRUSTED_URL"):
+        _trusted_host(
+            NSE_EQUITY_MASTER_URL + "?download=other",
+            hosts,
+            package_e_query="nse_equity_master",
+        )
 
 
 def test_trendlyne_collector_runs_on_offline_fixtures(

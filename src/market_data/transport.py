@@ -564,6 +564,12 @@ _PACKAGE_E_QUERY: dict[str, tuple[str, str | re.Pattern[str], re.Pattern[str], s
         re.compile(r""),
         "text/html",
     ),
+    "nse_equity_master": (
+        "archives.nseindia.com",
+        "/content/equities/EQUITY_L.csv",
+        re.compile(r""),
+        "text/csv",
+    ),
 }
 
 

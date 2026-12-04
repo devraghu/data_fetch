@@ -25,6 +25,11 @@ from market_data.amfi_metadata_package import (
 from market_data.artifacts import BlobStore
 from market_data.collector import CandidatePackage, DateRange, TaskKey
 from market_data.contracts_v1 import Document
+from market_data.nse_equity_master_package import (
+    NSE_EQUITY_MASTER_SOURCE_REF,
+    collect_nse_equity_master_candidate,
+    verify_nse_equity_master_candidate,
+)
 from market_data.package_e import (
     PackageEError,
     build_nse_participant_oi_package,
@@ -161,6 +166,9 @@ SEED_BUILDERS = {
     "sgb_cashflow_seed": build_sgb_cashflow_seed_candidate,
 }
 _NATIVE_VERIFIERS: dict[str, Callable[[Document, dict[str, bytes], Document], None]] = {
+    NSE_EQUITY_MASTER_SOURCE_REF: lambda doc,
+    artifacts,
+    registry: verify_nse_equity_master_candidate(doc, artifacts, registry),
     AMFI_BENCHMARK_SOURCE_REF: verify_amfi_benchmark_map_candidate,
     AMFI_AUM_SOURCE_REF: verify_amfi_aum_candidate,
     AMFI_SCHEME_MASTER_SOURCE_REF: verify_amfi_scheme_master_candidate,
@@ -245,6 +253,7 @@ def default_collection_window(lane: str, today: date) -> DateRange:
     """Choose a recent overlap without expanding monthly releases into daily rows."""
     yesterday = today - timedelta(days=1)
     if lane in {
+        "nse_equity_master",
         "amfi_scheme_master",
         "amfi_benchmark_map",
         "trendlyne_profiles",
@@ -546,6 +555,7 @@ def collect_candidate(
                 "trendlyne_profiles",
                 "trendlyne_ter",
                 "trendlyne_holdings",
+                "nse_equity_master",
             }
             else datetime.now(UTC).date()
         )
@@ -562,6 +572,14 @@ def collect_candidate(
         return collect_amfi_scheme_master(
             store,
             window,
+            collector_commit=collector_commit,
+            registry=registry,
+            open_response=open_response,
+        )
+    if lane == "nse_equity_master":
+        return collect_nse_equity_master_candidate(
+            store,
+            requested=window,
             collector_commit=collector_commit,
             registry=registry,
             open_response=open_response,
