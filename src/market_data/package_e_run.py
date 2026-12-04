@@ -140,6 +140,15 @@ from market_data.transport import (
     investing_history_response,
     investing_page_response,
 )
+from market_data.trendlyne_metadata_package import (
+    TRENDLYNE_HOLDINGS_SOURCE_REF,
+    TRENDLYNE_PROFILE_SOURCE_REF,
+    TRENDLYNE_TER_SOURCE_REF,
+    collect_trendlyne_candidate,
+    verify_trendlyne_holdings_candidate,
+    verify_trendlyne_profile_candidate,
+    verify_trendlyne_ter_candidate,
+)
 
 FRED_CPI_ID = "INDCPIALLMINMEI"
 HANDBOOK_LANES = {"rbi_handbook_policy", "rbi_handbook_reserve_ratio"}
@@ -155,6 +164,9 @@ _NATIVE_VERIFIERS: dict[str, Callable[[Document, dict[str, bytes], Document], No
     AMFI_BENCHMARK_SOURCE_REF: verify_amfi_benchmark_map_candidate,
     AMFI_AUM_SOURCE_REF: verify_amfi_aum_candidate,
     AMFI_SCHEME_MASTER_SOURCE_REF: verify_amfi_scheme_master_candidate,
+    TRENDLYNE_PROFILE_SOURCE_REF: verify_trendlyne_profile_candidate,
+    TRENDLYNE_TER_SOURCE_REF: verify_trendlyne_ter_candidate,
+    TRENDLYNE_HOLDINGS_SOURCE_REF: verify_trendlyne_holdings_candidate,
     FII_DII_SOURCE_REF: verify_fii_dii_cash_package,
     TIGZIG_FPI_DAILY_SOURCE_REF: verify_tigzig_fpi_daily_candidate,
     NSDL_FPI_SOURCE_REF: verify_nsdl_fpi_candidate,
@@ -232,8 +244,17 @@ _ROLLING_LANES = (
 def default_collection_window(lane: str, today: date) -> DateRange:
     """Choose a recent overlap without expanding monthly releases into daily rows."""
     yesterday = today - timedelta(days=1)
-    if lane in {"amfi_scheme_master", "amfi_benchmark_map"}:
+    if lane in {
+        "amfi_scheme_master",
+        "amfi_benchmark_map",
+        "trendlyne_profiles",
+        "trendlyne_ter",
+    }:
         return DateRange(today, today)
+    if lane == "trendlyne_holdings":
+        month_index = today.year * 12 + today.month - 1 - 11
+        year, month = divmod(month_index, 12)
+        return DateRange(date(year, month + 1, 1), today)
     if lane == "amfi_aum":
         current_quarter_month = ((today.month - 1) // 3) * 3 + 1
         last_day = date(today.year, current_quarter_month, 1) - timedelta(days=1)
@@ -517,7 +538,15 @@ def collect_candidate(
     if window is None:
         today = (
             datetime.now(ZoneInfo("Asia/Kolkata")).date()
-            if lane in {"amfi_scheme_master", "amfi_aum", "amfi_benchmark_map"}
+            if lane
+            in {
+                "amfi_scheme_master",
+                "amfi_aum",
+                "amfi_benchmark_map",
+                "trendlyne_profiles",
+                "trendlyne_ter",
+                "trendlyne_holdings",
+            }
             else datetime.now(UTC).date()
         )
         window = default_collection_window(lane, today)
@@ -548,6 +577,15 @@ def collect_candidate(
     if lane == "amfi_benchmark_map":
         return collect_amfi_benchmark_map(
             store,
+            window,
+            collector_commit=collector_commit,
+            registry=registry,
+            open_response=open_response,
+        )
+    if lane in {"trendlyne_profiles", "trendlyne_ter", "trendlyne_holdings"}:
+        return collect_trendlyne_candidate(
+            store,
+            lane,
             window,
             collector_commit=collector_commit,
             registry=registry,

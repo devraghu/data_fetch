@@ -441,7 +441,7 @@ BSE_ACTIONS_HEADERS = {
 }
 
 
-_PACKAGE_E_QUERY = {
+_PACKAGE_E_QUERY: dict[str, tuple[str, str | re.Pattern[str], re.Pattern[str], str]] = {
     "amfi_scheme_data": (
         "portal.amfiindia.com",
         "/DownloadSchemeData_Po.aspx",
@@ -558,7 +558,61 @@ _PACKAGE_E_QUERY = {
         ),
         "application/json",
     ),
+    "trendlyne_amc_index": (
+        "trendlyne.com",
+        "/mutual-fund/amc/101/360-one-asset-management-limited/",
+        re.compile(r""),
+        "text/html",
+    ),
 }
+
+
+TRENDLYNE_TAB_QUERY_TEMPLATES = {
+    "Equity": (
+        "category=Multi+%26+Flexi-Cap&category=Large-Cap&category=Large+%26+Mid-Cap&"
+        "category=Mid-Cap&category=Small-Cap&category=ELSS&category=Dividend+Yield&"
+        "category=Equity+-+Sectoral&category=Contra&category=Focused+Fund&category=Value&"
+        "category=RGESS&category=Equity+-+Other&plan=Regular&plan=Direct&amc={amc_id}"
+    ),
+    "Hybrid": (
+        "category=Aggressive+Allocation&category=Arbitrage+Fund&"
+        "category=Dynamic+Asset+Allocation&category=Multi+Asset+Allocation&"
+        "category=Conservative+Allocation&category=Balanced+Allocation&"
+        "plan=Regular&plan=Direct&amc={amc_id}"
+    ),
+    "Debt": (
+        "category=Low+Duration&category=Short+Duration&category=Medium+Duration&"
+        "category=Medium+to+Long+Duration&category=Long+Duration&category=Dynamic+Bond&"
+        "category=10+yr+Government+Bond&category=Government+Bond&category=Corporate+Bond&"
+        "category=Credit+Risk&category=Floating+Rate&category=Banking+%26+PSU&"
+        "category=Ultra+Short+Duration&category=Liquid&category=Money+Market&"
+        "category=Overnight&plan=Regular&plan=Direct&amc={amc_id}"
+    ),
+    "Others": (
+        "category=Fund+of+Funds&category=Index+Funds&category=Global+-+Other&"
+        "plan=Regular&plan=Direct&amc={amc_id}"
+    ),
+}
+
+
+def _trendlyne_query_pattern(template: str) -> re.Pattern[str]:
+    return re.compile(re.escape(template).replace(re.escape("{amc_id}"), r"[1-9][0-9]{0,8}"))
+
+
+for _tab, _template in TRENDLYNE_TAB_QUERY_TEMPLATES.items():
+    _PACKAGE_E_QUERY[f"trendlyne_mf_index_{_tab.lower()}"] = (
+        "trendlyne.com",
+        "/mutual-fund/getMFdata/",
+        _trendlyne_query_pattern(_template),
+        "application/json",
+    )
+
+_PACKAGE_E_QUERY["trendlyne_scheme_page"] = (
+    "trendlyne.com",
+    re.compile(r"/mutual-fund/nav/[1-9][0-9]{0,8}/[A-Za-z0-9][A-Za-z0-9_.-]{0,180}/"),
+    re.compile(r""),
+    "text/html",
+)
 
 
 def _trusted_host(
@@ -603,7 +657,11 @@ def _trusted_host(
                 or (
                     query is not None
                     and host == query[0]
-                    and target.path == query[1]
+                    and (
+                        target.path == query[1]
+                        if isinstance(query[1], str)
+                        else query[1].fullmatch(target.path) is not None
+                    )
                     and query[2].fullmatch(target.query)
                 )
                 or (
@@ -808,6 +866,11 @@ class Downloader:
             "amfi_aum_schemes",
         }:
             headers["Referer"] = "https://www.amfiindia.com/aum-data/average-aum"
+        if package_e_query is not None and package_e_query.startswith("trendlyne_"):
+            headers["User-Agent"] = (
+                "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+                "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/119.0 Safari/537.36"
+            )
         if token is not None:
             headers["Authorization"] = f"Bearer {token}"
         if allow_nse_actions_query and host == NSE_ACTIONS_IN_HOST:

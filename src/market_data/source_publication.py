@@ -87,6 +87,27 @@ SOURCE_LANES: dict[str, SourceLane] = {
         collector="amfi_metadata",
         acquisition_route="github",
     ),
+    "trendlyne_profiles": _lane(
+        "mf_profiles",
+        "trendlyne",
+        "trendlyne_scheme_profile_page",
+        collector="trendlyne_metadata",
+        acquisition_route="github",
+    ),
+    "trendlyne_ter": _lane(
+        "mf_ter",
+        "trendlyne",
+        "trendlyne_scheme_ter_page",
+        collector="trendlyne_metadata",
+        acquisition_route="github",
+    ),
+    "trendlyne_holdings": _lane(
+        "mf_holdings",
+        "trendlyne",
+        "trendlyne_scheme_holdings_page",
+        collector="trendlyne_metadata",
+        acquisition_route="github",
+    ),
     "nsdl_fpi": _lane(
         "flows_fpi_monthly",
         "nsdl",
@@ -251,7 +272,16 @@ def default_source_window(lane: str, today: date | None = None) -> DateRange:
     if today is None:
         today = (
             datetime.now(ZoneInfo("Asia/Kolkata")).date()
-            if lane in {"amfi_nav", "amfi_scheme_master", "amfi_aum"}
+            if lane
+            in {
+                "amfi_nav",
+                "amfi_scheme_master",
+                "amfi_aum",
+                "amfi_benchmark_map",
+                "trendlyne_profiles",
+                "trendlyne_ter",
+                "trendlyne_holdings",
+            }
             else datetime.now(UTC).date()
         )
     if lane == "amfi_nav":

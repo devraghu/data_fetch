@@ -37,7 +37,19 @@ from market_data.source_publication import (
     publish_snapshot,
     validate_data_checkout,
 )
-from market_data.transport import FetchError, _trusted_host
+from market_data.transport import (
+    TRENDLYNE_TAB_QUERY_TEMPLATES,
+    FetchError,
+    _trusted_host,
+)
+from market_data.trendlyne_metadata_package import (
+    TRENDLYNE_PROJECTION_MEMBER,
+    build_trendlyne_candidate,
+    trendlyne_page_projection,
+    verify_trendlyne_holdings_candidate,
+    verify_trendlyne_profile_candidate,
+    verify_trendlyne_ter_candidate,
+)
 from zoneinfo import ZoneInfo
 
 REGISTRY = load_registry()
@@ -68,6 +80,113 @@ BENCHMARK_HTML = b"""<!doctype html>
 <tr><td>Debt Schemes</td><td>Banking &amp; PSU Fund</td>
 <td>CRISIL Composite Bond Fund Index</td></tr>
 </tbody></table>"""
+TRENDLYNE_AMC_URL = "https://trendlyne.com/mutual-fund/amc/101/360-one-asset-management-limited/"
+TRENDLYNE_SCHEME_URL = "https://trendlyne.com/mutual-fund/nav/1234/sample-scheme/"
+TRENDLYNE_FETCHED_AT = datetime(2026, 12, 4, 6, tzinfo=UTC)
+
+
+def trendlyne_page_html() -> bytes:
+    mfobj = {
+        "pk": 1234,
+        "scheme_code": "1001",
+        "netexpenseratio": "0.75",
+        "plan": "Direct",
+        "option": None,
+        "internal_debug": "not-public",
+    }
+    opinfo = [
+        {
+            "items": [
+                ["Exit Loads", "1% if redeemed within one year"],
+                ["Min. Initial Purchase", "₹5,000"],
+                ["Internal debug", "not-public"],
+            ]
+        }
+    ]
+    holdings = [
+        [
+            "Equity",
+            {
+                "tableHeaders": [
+                    {"name": "Value as of 30 Nov, 2026"},
+                    {"name": "% of Net Assets"},
+                    {"name": "Security Name"},
+                ],
+                "tableData": [
+                    ["1,234.50", "2.5", {"name": "Example Company", "security_pk": 9981}]
+                ],
+            },
+        ]
+    ]
+    return (
+        "<!doctype html><html><body><div "
+        f"data-mfobj='{json.dumps(mfobj)}' "
+        f"data-opinfo='{json.dumps(opinfo)}' "
+        f"data-holdings='{json.dumps(holdings)}' "
+        'data-holdingdate="30 Nov, 2026"></div></body></html>'
+    ).encode()
+
+
+def trendlyne_projections() -> list[dict[str, object]]:
+    tab = "Equity"
+    discovery_url = "https://trendlyne.com/mutual-fund/getMFdata/?" + TRENDLYNE_TAB_QUERY_TEMPLATES[
+        tab
+    ].format(amc_id=101)
+    seed = {
+        "scheme_code": "1001",
+        "isin": None,
+        "scheme_pk": 1234,
+        "source_url": TRENDLYNE_SCHEME_URL,
+    }
+    discovery = {
+        "schema_version": 1,
+        "kind": "discovery",
+        "source_url": discovery_url,
+        "origin_sha256": "b" * 64,
+        "fetched_at": TRENDLYNE_FETCHED_AT.isoformat().replace("+00:00", "Z"),
+        "amc_id": 101,
+        "tab": tab,
+        "schemes": [seed],
+        "rejected_rows": 0,
+    }
+    page = trendlyne_page_projection(
+        trendlyne_page_html(),
+        source_url=TRENDLYNE_SCHEME_URL,
+        seed=seed,
+        discovery=discovery,
+        fetched_at=TRENDLYNE_FETCHED_AT,
+    )
+    amc_index = {
+        "schema_version": 1,
+        "kind": "amc_index",
+        "source_url": TRENDLYNE_AMC_URL,
+        "origin_sha256": "a" * 64,
+        "fetched_at": TRENDLYNE_FETCHED_AT.isoformat().replace("+00:00", "Z"),
+        "amcs": [
+            {
+                "amc_id": 101,
+                "source_url": TRENDLYNE_AMC_URL,
+                "label": "360 One Asset Management",
+            }
+        ],
+    }
+    return [amc_index, discovery, page]
+
+
+def build_test_trendlyne_candidate(
+    lane: str,
+    requested: DateRange,
+    projections: list[dict[str, object]] | None = None,
+) -> CandidatePackage:
+    return build_trendlyne_candidate(
+        lane,
+        projections or trendlyne_projections(),
+        requested,
+        fetched_at=TRENDLYNE_FETCHED_AT,
+        created_at=TRENDLYNE_FETCHED_AT,
+        collector_commit="b" * 40,
+        registry=REGISTRY,
+    )
 
 
 def candidate(*, timestamp_day: int = 4) -> CandidatePackage:
@@ -143,11 +262,14 @@ def init_data_checkout(tmp_path: Path) -> Path:
 
 
 def test_source_lane_allowlist_and_grants_are_fixed() -> None:
-    assert len(SOURCE_LANES) == 29
-    assert len(SOURCE_GRANTS) == 24
+    assert len(SOURCE_LANES) == 32
+    assert len(SOURCE_GRANTS) == 27
     assert SOURCE_LANES["amfi_scheme_master"].task.acquisition_route == "github"
     assert SOURCE_LANES["amfi_aum"].task.acquisition_route == "github"
     assert SOURCE_LANES["amfi_benchmark_map"].task.acquisition_route == "github"
+    assert SOURCE_LANES["trendlyne_profiles"].task.acquisition_route == "github"
+    assert SOURCE_LANES["trendlyne_ter"].task.acquisition_route == "github"
+    assert SOURCE_LANES["trendlyne_holdings"].task.acquisition_route == "github"
     with pytest.raises(SourcePublicationError, match="SOURCE_LANE_NOT_ALLOWED"):
         default_source_window("arbitrary_url")
 
@@ -162,6 +284,172 @@ def test_amfi_benchmark_default_window_is_current_snapshot() -> None:
     assert default_source_window("amfi_benchmark_map", BENCHMARK_DAY) == DateRange(
         BENCHMARK_DAY, BENCHMARK_DAY
     )
+
+
+def test_trendlyne_default_windows_are_current_or_bounded_monthly_overlap() -> None:
+    today = date(2026, 12, 4)
+    assert default_source_window("trendlyne_profiles", today) == DateRange(today, today)
+    assert default_source_window("trendlyne_ter", today) == DateRange(today, today)
+    assert default_source_window("trendlyne_holdings", today) == DateRange(date(2026, 1, 1), today)
+
+
+def test_trendlyne_profile_and_ter_rows_keep_unknown_fields_null() -> None:
+    profiles = build_test_trendlyne_candidate(
+        "trendlyne_profiles",
+        DateRange(BENCHMARK_DAY, BENCHMARK_DAY),
+    )
+    profile_rows = rows_from_jsonl(profiles.members[NORMALIZED_MEMBER])
+    assert len(profile_rows) == 1
+    assert profile_rows[0]["values"] == {
+        "manager": None,
+        "manager_from": None,
+        "manager_to": None,
+        "load_terms": "1% if redeemed within one year",
+        "minimum_inr": "5000",
+        "effective_date": None,
+    }
+    verify_trendlyne_profile_candidate(profiles.manifest, profiles.members, REGISTRY)
+    assert (
+        public_candidate(profiles, lane="trendlyne_profiles", registry=REGISTRY).manifest[
+            "classification"
+        ]
+        == "public_eligible"
+    )
+
+    ter = build_test_trendlyne_candidate(
+        "trendlyne_ter",
+        DateRange(BENCHMARK_DAY, BENCHMARK_DAY),
+    )
+    ter_rows = rows_from_jsonl(ter.members[NORMALIZED_MEMBER])
+    assert len(ter_rows) == 1
+    assert ter_rows[0]["values"] == {"ter": "0.75", "plan": "Direct", "option": None}
+    verify_trendlyne_ter_candidate(ter.manifest, ter.members, REGISTRY)
+    ter_public = public_candidate(ter, lane="trendlyne_ter", registry=REGISTRY)
+    assert all(member["content_type"] != "text/html" for member in ter_public.manifest["members"])
+
+
+def test_trendlyne_page_projection_drops_unapproved_nested_fields() -> None:
+    page = trendlyne_projections()[2]
+    assert set(page["mfobj"]) == {
+        "pk",
+        "scheme_code",
+        "isin",
+        "netexpenseratio",
+        "plan",
+        "option",
+    }
+    assert page["opinfo"] == [
+        {
+            "items": [
+                ["Exit Loads", "1% if redeemed within one year"],
+                ["Min. Initial Purchase", "₹5,000"],
+            ]
+        }
+    ]
+    assert page["holdings"][0][1]["tableData"][0][2] == {"name": "Example Company"}
+    assert b"not-public" not in encode(page)
+    assert b"security_pk" not in encode(page)
+
+
+def test_trendlyne_ter_without_a_plan_is_not_normalized() -> None:
+    projections = trendlyne_projections()
+    page = next(item for item in projections if item["kind"] == "scheme_page")
+    page["mfobj"]["plan"] = None
+    with pytest.raises(CollectorError, match="TRENDLYNE_TER_PLAN_UNAVAILABLE"):
+        build_test_trendlyne_candidate(
+            "trendlyne_ter",
+            DateRange(BENCHMARK_DAY, BENCHMARK_DAY),
+            projections,
+        )
+
+
+def test_trendlyne_holdings_use_source_month_and_summary_basis() -> None:
+    requested = DateRange(date(2026, 11, 1), date(2026, 11, 30))
+    candidate = build_test_trendlyne_candidate("trendlyne_holdings", requested)
+    rows = rows_from_jsonl(candidate.members[NORMALIZED_MEMBER])
+    assert len(rows) == 1
+    assert rows[0]["observed"] == {"start": "2026-11-01", "end": "2026-11-30"}
+    assert rows[0]["basis"] == "summary"
+    assert rows[0]["values"]["value"] == "1234.50"
+    assert rows[0]["values"]["weight_percent"] == "2.5"
+    assert rows[0]["values"]["isin"] is None
+    verify_trendlyne_holdings_candidate(candidate.manifest, candidate.members, REGISTRY)
+    public = public_candidate(candidate, lane="trendlyne_holdings", registry=REGISTRY)
+    assert all(member["content_type"] != "text/html" for member in public.manifest["members"])
+
+
+def test_trendlyne_holdings_page_date_fallback_is_reported() -> None:
+    projections = trendlyne_projections()
+    page = next(item for item in projections if item["kind"] == "scheme_page")
+    page["holdings"][0][1]["tableHeaders"][0]["name"] = "Reported value"
+    candidate = build_test_trendlyne_candidate(
+        "trendlyne_holdings",
+        DateRange(date(2026, 11, 1), date(2026, 11, 30)),
+        projections,
+    )
+    assert any(
+        error["code"] == "TRENDLYNE_HOLDINGS_PAGE_DATE_USED"
+        for error in candidate.manifest["errors"]
+    )
+    verify_trendlyne_holdings_candidate(candidate.manifest, candidate.members, REGISTRY)
+
+
+def test_trendlyne_verifier_rebuilds_normalized_projection_and_rejects_tampering() -> None:
+    candidate = build_test_trendlyne_candidate(
+        "trendlyne_ter",
+        DateRange(BENCHMARK_DAY, BENCHMARK_DAY),
+    )
+    verify_trendlyne_ter_candidate(candidate.manifest, candidate.members, REGISTRY)
+    members = dict(candidate.members)
+    projections = [json.loads(line) for line in members[TRENDLYNE_PROJECTION_MEMBER].splitlines()]
+    page = next(item for item in projections if item["kind"] == "scheme_page")
+    page["mfobj"]["netexpenseratio"] = "0.80"
+    members[TRENDLYNE_PROJECTION_MEMBER] = b"".join(encode(item) + b"\n" for item in projections)
+    with pytest.raises(CollectorError, match="TRENDLYNE_SOURCE_PROJECTION_MISMATCH"):
+        verify_trendlyne_ter_candidate(candidate.manifest, members, REGISTRY)
+
+
+def test_trendlyne_index_and_page_failures_remain_explicit() -> None:
+    projections = trendlyne_projections()
+    discovery_url = str(projections[1]["source_url"])
+    failed_index_url = (
+        "https://trendlyne.com/mutual-fund/getMFdata/?"
+        + TRENDLYNE_TAB_QUERY_TEMPLATES["Debt"].format(amc_id=101)
+    )
+    projections.extend(
+        [
+            {
+                "schema_version": 1,
+                "kind": "failed_index",
+                "source_url": failed_index_url,
+                "error_code": "UPSTREAM_UNAVAILABLE",
+                "attempt_count": 3,
+                "amc_id": 101,
+                "tab": "Debt",
+                "scheme_code": None,
+            },
+            {
+                "schema_version": 1,
+                "kind": "failed_page",
+                "source_url": TRENDLYNE_SCHEME_URL.replace("1234", "5678"),
+                "error_code": "NOT_FOUND",
+                "attempt_count": 1,
+                "amc_id": 101,
+                "tab": "Equity",
+                "scheme_code": "1002",
+            },
+        ]
+    )
+    assert discovery_url.endswith(TRENDLYNE_TAB_QUERY_TEMPLATES["Equity"].format(amc_id=101))
+    candidate = build_test_trendlyne_candidate(
+        "trendlyne_profiles",
+        DateRange(BENCHMARK_DAY, BENCHMARK_DAY),
+        projections,
+    )
+    errors = {item["code"]: item for item in candidate.manifest["errors"]}
+    assert errors["TRENDLYNE_INDEX_REQUEST_FAILURES"]["attempt_count"] == 3
+    assert errors["TRENDLYNE_SCHEME_PAGE_FAILURES"]["attempt_count"] == 1
+    verify_trendlyne_profile_candidate(candidate.manifest, candidate.members, REGISTRY)
 
 
 def test_amfi_scheme_master_uses_latest_explicit_source_date() -> None:
@@ -361,6 +649,139 @@ def test_amfi_benchmark_transport_allows_only_fixed_routes() -> None:
             hosts,
             package_e_query="amfi_benchmark_equity",
         )
+
+
+def test_trendlyne_transport_allows_only_fixed_dynamic_routes() -> None:
+    hosts = frozenset({"trendlyne.com"})
+    equity_query = TRENDLYNE_TAB_QUERY_TEMPLATES["Equity"].format(amc_id=101)
+    equity_url = f"https://trendlyne.com/mutual-fund/getMFdata/?{equity_query}"
+    assert (
+        _trusted_host(
+            equity_url,
+            hosts,
+            package_e_query="trendlyne_mf_index_equity",
+        )
+        == "trendlyne.com"
+    )
+    assert (
+        _trusted_host(
+            TRENDLYNE_SCHEME_URL,
+            hosts,
+            package_e_query="trendlyne_scheme_page",
+        )
+        == "trendlyne.com"
+    )
+    assert (
+        _trusted_host(
+            TRENDLYNE_AMC_URL,
+            hosts,
+            package_e_query="trendlyne_amc_index",
+        )
+        == "trendlyne.com"
+    )
+    for url, route in [
+        (
+            equity_url.replace("amc=101", "amc=0"),
+            "trendlyne_mf_index_equity",
+        ),
+        (
+            equity_url.replace("category=Multi+%26+Flexi-Cap", "category=Injected"),
+            "trendlyne_mf_index_equity",
+        ),
+        (
+            "https://trendlyne.com/mutual-fund/nav/0/sample-scheme/",
+            "trendlyne_scheme_page",
+        ),
+        (
+            "https://trendlyne.com/mutual-fund/amc/102/other-amc/",
+            "trendlyne_amc_index",
+        ),
+    ]:
+        with pytest.raises(FetchError, match="UNTRUSTED_URL"):
+            _trusted_host(url, hosts, package_e_query=route)
+
+
+def test_trendlyne_collector_runs_on_offline_fixtures(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class FixtureResponse:
+        status = 200
+
+        def __init__(self, content: bytes, content_type: str):
+            self.content = content
+            self.content_type = content_type
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+        def getheader(self, name: str):
+            if name == "Content-Type":
+                return self.content_type
+            if name == "Content-Length":
+                return str(len(self.content))
+            return None
+
+        def read1(self, size: int):
+            content, self.content = self.content[:size], self.content[size:]
+            return content
+
+        def close(self):
+            return None
+
+    scheme_listing = json.dumps(
+        {
+            "body": {
+                "tableData": [
+                    [
+                        {
+                            "url": "/mutual-fund/nav/1234/sample-scheme/",
+                            "scheme_code": "1001",
+                            "isin": None,
+                            "pk": 1234,
+                        }
+                    ]
+                ]
+            }
+        }
+    ).encode()
+    fixtures = {
+        TRENDLYNE_AMC_URL: (
+            (
+                b"<!doctype html><html><body>"
+                b"<a href='/mutual-fund/amc/101/360-one-asset-management-limited/'>"
+                b"360 One Asset Management</a></body></html>"
+            ),
+            "text/html",
+        ),
+        TRENDLYNE_SCHEME_URL: (trendlyne_page_html(), "text/html"),
+    }
+    for _tab, query_template in TRENDLYNE_TAB_QUERY_TEMPLATES.items():
+        url = "https://trendlyne.com/mutual-fund/getMFdata/?" + query_template.format(amc_id=101)
+        fixtures[url] = (scheme_listing, "application/json")
+    calls = []
+
+    def open_fixture(url: str, _headers, _timeout):
+        calls.append(url)
+        content, media = fixtures[url]
+        return FixtureResponse(content, media)
+
+    monkeypatch.setattr("market_data.trendlyne_metadata_package.time.sleep", lambda _seconds: None)
+    today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
+    candidate = collect_candidate(
+        BlobStore(tmp_path / "cache"),
+        lane="trendlyne_profiles",
+        window=DateRange(today, today),
+        collector_commit="b" * 40,
+        registry=REGISTRY,
+        open_response=open_fixture,
+    )
+    assert set(calls) == set(fixtures)
+    assert len(calls) == len(TRENDLYNE_TAB_QUERY_TEMPLATES) + 2
+    verify_trendlyne_profile_candidate(candidate.manifest, candidate.members, REGISTRY)
+    assert rows_from_jsonl(candidate.members[NORMALIZED_MEMBER])[0]["values"]["manager"] is None
 
 
 def test_amfi_benchmark_collector_uses_only_fixed_offline_fixtures(tmp_path: Path) -> None:
