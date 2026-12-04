@@ -273,8 +273,8 @@ def init_data_checkout(tmp_path: Path) -> Path:
 
 
 def test_source_lane_allowlist_and_grants_are_fixed() -> None:
-    assert len(SOURCE_LANES) == 33
-    assert len(SOURCE_GRANTS) == 28
+    assert len(SOURCE_LANES) == 35
+    assert len(SOURCE_GRANTS) == 30
     assert SOURCE_LANES["amfi_scheme_master"].task.acquisition_route == "github"
     assert SOURCE_LANES["amfi_aum"].task.acquisition_route == "github"
     assert SOURCE_LANES["amfi_benchmark_map"].task.acquisition_route == "github"
@@ -282,6 +282,8 @@ def test_source_lane_allowlist_and_grants_are_fixed() -> None:
     assert SOURCE_LANES["trendlyne_ter"].task.acquisition_route == "github"
     assert SOURCE_LANES["trendlyne_holdings"].task.acquisition_route == "github"
     assert SOURCE_LANES["nse_equity_master"].task.acquisition_route == "github"
+    assert SOURCE_LANES["nse_equity_eod"].task.fields()["provider_id"] == "nse"
+    assert SOURCE_LANES["bse_equity_eod"].task.fields()["provider_id"] == "bse"
     with pytest.raises(SourcePublicationError, match="SOURCE_LANE_NOT_ALLOWED"):
         default_source_window("arbitrary_url")
 

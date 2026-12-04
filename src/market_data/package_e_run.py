@@ -25,6 +25,12 @@ from market_data.amfi_metadata_package import (
 from market_data.artifacts import BlobStore
 from market_data.collector import CandidatePackage, DateRange, TaskKey
 from market_data.contracts_v1 import Document
+from market_data.equity_eod_package import (
+    BSE_EQUITY_EOD_SOURCE_REF,
+    NSE_EQUITY_EOD_SOURCE_REF,
+    collect_equity_eod_candidate,
+    verify_equity_eod_candidate,
+)
 from market_data.nse_equity_master_package import (
     NSE_EQUITY_MASTER_SOURCE_REF,
     collect_nse_equity_master_candidate,
@@ -166,6 +172,8 @@ SEED_BUILDERS = {
     "sgb_cashflow_seed": build_sgb_cashflow_seed_candidate,
 }
 _NATIVE_VERIFIERS: dict[str, Callable[[Document, dict[str, bytes], Document], None]] = {
+    NSE_EQUITY_EOD_SOURCE_REF: verify_equity_eod_candidate,
+    BSE_EQUITY_EOD_SOURCE_REF: verify_equity_eod_candidate,
     NSE_EQUITY_MASTER_SOURCE_REF: lambda doc,
     artifacts,
     registry: verify_nse_equity_master_candidate(doc, artifacts, registry),
@@ -253,6 +261,8 @@ def default_collection_window(lane: str, today: date) -> DateRange:
     """Choose a recent overlap without expanding monthly releases into daily rows."""
     yesterday = today - timedelta(days=1)
     if lane in {
+        "nse_equity_eod",
+        "bse_equity_eod",
         "nse_equity_master",
         "amfi_scheme_master",
         "amfi_benchmark_map",
@@ -556,6 +566,8 @@ def collect_candidate(
                 "trendlyne_ter",
                 "trendlyne_holdings",
                 "nse_equity_master",
+                "nse_equity_eod",
+                "bse_equity_eod",
             }
             else datetime.now(UTC).date()
         )
@@ -579,6 +591,15 @@ def collect_candidate(
     if lane == "nse_equity_master":
         return collect_nse_equity_master_candidate(
             store,
+            requested=window,
+            collector_commit=collector_commit,
+            registry=registry,
+            open_response=open_response,
+        )
+    if lane in {"nse_equity_eod", "bse_equity_eod"}:
+        return collect_equity_eod_candidate(
+            store,
+            exchange="NSE" if lane == "nse_equity_eod" else "BSE",
             requested=window,
             collector_commit=collector_commit,
             registry=registry,
