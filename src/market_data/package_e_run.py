@@ -9,6 +9,11 @@ from typing import TypedDict
 
 from zoneinfo import ZoneInfo
 
+from market_data.amfi_benchmark_package import (
+    AMFI_BENCHMARK_SOURCE_REF,
+    collect_amfi_benchmark_map,
+    verify_amfi_benchmark_map_candidate,
+)
 from market_data.amfi_metadata_package import (
     AMFI_AUM_SOURCE_REF,
     AMFI_SCHEME_MASTER_SOURCE_REF,
@@ -147,6 +152,7 @@ SEED_BUILDERS = {
     "sgb_cashflow_seed": build_sgb_cashflow_seed_candidate,
 }
 _NATIVE_VERIFIERS: dict[str, Callable[[Document, dict[str, bytes], Document], None]] = {
+    AMFI_BENCHMARK_SOURCE_REF: verify_amfi_benchmark_map_candidate,
     AMFI_AUM_SOURCE_REF: verify_amfi_aum_candidate,
     AMFI_SCHEME_MASTER_SOURCE_REF: verify_amfi_scheme_master_candidate,
     FII_DII_SOURCE_REF: verify_fii_dii_cash_package,
@@ -226,7 +232,7 @@ _ROLLING_LANES = (
 def default_collection_window(lane: str, today: date) -> DateRange:
     """Choose a recent overlap without expanding monthly releases into daily rows."""
     yesterday = today - timedelta(days=1)
-    if lane == "amfi_scheme_master":
+    if lane in {"amfi_scheme_master", "amfi_benchmark_map"}:
         return DateRange(today, today)
     if lane == "amfi_aum":
         current_quarter_month = ((today.month - 1) // 3) * 3 + 1
@@ -511,7 +517,7 @@ def collect_candidate(
     if window is None:
         today = (
             datetime.now(ZoneInfo("Asia/Kolkata")).date()
-            if lane in {"amfi_scheme_master", "amfi_aum"}
+            if lane in {"amfi_scheme_master", "amfi_aum", "amfi_benchmark_map"}
             else datetime.now(UTC).date()
         )
         window = default_collection_window(lane, today)
@@ -533,6 +539,14 @@ def collect_candidate(
         )
     if lane == "amfi_aum":
         return collect_amfi_aum(
+            store,
+            window,
+            collector_commit=collector_commit,
+            registry=registry,
+            open_response=open_response,
+        )
+    if lane == "amfi_benchmark_map":
+        return collect_amfi_benchmark_map(
             store,
             window,
             collector_commit=collector_commit,

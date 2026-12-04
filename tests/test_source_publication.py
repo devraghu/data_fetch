@@ -6,6 +6,14 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 
 import pytest
+from market_data.amfi_benchmark_package import (
+    AMFI_BENCHMARK_PAGE_TABS,
+    AMFI_BENCHMARK_PROVENANCE_MEMBER,
+    AMFI_SCHEME_DATA_MEMBER,
+    benchmark_page_projection,
+    build_amfi_benchmark_map_candidate,
+    verify_amfi_benchmark_map_candidate,
+)
 from market_data.amfi_metadata_package import (
     build_amfi_aum_candidate,
     build_amfi_scheme_master_candidate,
@@ -16,6 +24,7 @@ from market_data.amfi_nav_package import build_amfi_nav_baseline
 from market_data.artifacts import BlobStore
 from market_data.collector import CandidatePackage, CollectorError, DateRange, load_registry
 from market_data.package_e import NORMALIZED_MEMBER, rows_from_jsonl
+from market_data.package_e_run import collect_candidate
 from market_data.packages import encode
 from market_data.source_publication import (
     SOURCE_GRANTS,
@@ -28,6 +37,8 @@ from market_data.source_publication import (
     publish_snapshot,
     validate_data_checkout,
 )
+from market_data.transport import FetchError, _trusted_host
+from zoneinfo import ZoneInfo
 
 REGISTRY = load_registry()
 RAW_AMFI = (
@@ -38,6 +49,25 @@ RAW_AMFI = (
     b"1001;;;Synthetic Scheme;10.5;03-Dec-2026\n"
 )
 OBSERVATION_DAY = date(2026, 12, 3)
+BENCHMARK_DAY = date(2026, 12, 4)
+RAW_SCHEME_DATA = (
+    b"AMC,Code,Scheme Name,Scheme Type,Scheme Category,Scheme NAV Name\n"
+    b"Example AMC,1001,Large Fund,Open Ended,Equity Scheme - Large Cap Fund,"
+    b'"Large Fund - Direct Growth"\n'
+    b"Example AMC,1002,Debt Fund,Open Ended,Debt Scheme - Banking & PSU Fund,"
+    b'"Debt Fund - Direct Growth"\n'
+    b"Example AMC,1003,Other Fund,Open Ended,Equity Scheme - Unmapped Fund,"
+    b'"Other Fund - Direct Growth"\n'
+)
+BENCHMARK_HTML = b"""<!doctype html>
+<table>
+<thead><tr><th>Category</th><th>Sub-Category</th><th>Benchmark Index</th></tr></thead>
+<tbody>
+<tr><td>Equity Schemes</td><td>Large Cap Fund</td><td>Nifty 100</td></tr>
+<tr><td>Equity Schemes</td><td>Large Cap Fund</td><td>BSE 100</td></tr>
+<tr><td>Debt Schemes</td><td>Banking &amp; PSU Fund</td>
+<td>CRISIL Composite Bond Fund Index</td></tr>
+</tbody></table>"""
 
 
 def candidate(*, timestamp_day: int = 4) -> CandidatePackage:
@@ -47,6 +77,25 @@ def candidate(*, timestamp_day: int = 4) -> CandidatePackage:
         DateRange(OBSERVATION_DAY, OBSERVATION_DAY),
         fetched_at=timestamp,
         created_at=timestamp,
+        collector_commit="b" * 40,
+        registry=REGISTRY,
+    )
+
+
+def benchmark_projections() -> dict[str, bytes]:
+    return {
+        tab: benchmark_page_projection(BENCHMARK_HTML, tab=tab) for tab in AMFI_BENCHMARK_PAGE_TABS
+    }
+
+
+def benchmark_candidate(*, fetched_at: datetime | None = None) -> CandidatePackage:
+    fetched_at = fetched_at or datetime(2026, 12, 4, 4, tzinfo=UTC)
+    return build_amfi_benchmark_map_candidate(
+        RAW_SCHEME_DATA,
+        benchmark_projections(),
+        DateRange(BENCHMARK_DAY, BENCHMARK_DAY),
+        fetched_at=fetched_at,
+        created_at=fetched_at,
         collector_commit="b" * 40,
         registry=REGISTRY,
     )
@@ -94,10 +143,11 @@ def init_data_checkout(tmp_path: Path) -> Path:
 
 
 def test_source_lane_allowlist_and_grants_are_fixed() -> None:
-    assert len(SOURCE_LANES) == 28
-    assert len(SOURCE_GRANTS) == 23
+    assert len(SOURCE_LANES) == 29
+    assert len(SOURCE_GRANTS) == 24
     assert SOURCE_LANES["amfi_scheme_master"].task.acquisition_route == "github"
     assert SOURCE_LANES["amfi_aum"].task.acquisition_route == "github"
+    assert SOURCE_LANES["amfi_benchmark_map"].task.acquisition_route == "github"
     with pytest.raises(SourcePublicationError, match="SOURCE_LANE_NOT_ALLOWED"):
         default_source_window("arbitrary_url")
 
@@ -105,6 +155,12 @@ def test_source_lane_allowlist_and_grants_are_fixed() -> None:
 def test_amfi_aum_default_window_is_latest_completed_quarter() -> None:
     assert default_source_window("amfi_aum", date(2026, 12, 4)) == DateRange(
         date(2026, 7, 1), date(2026, 9, 30)
+    )
+
+
+def test_amfi_benchmark_default_window_is_current_snapshot() -> None:
+    assert default_source_window("amfi_benchmark_map", BENCHMARK_DAY) == DateRange(
+        BENCHMARK_DAY, BENCHMARK_DAY
     )
 
 
@@ -158,6 +214,211 @@ def test_amfi_scheme_master_requires_a_source_date_not_after_capture() -> None:
             collector_commit="b" * 40,
             registry=REGISTRY,
         )
+
+
+def test_amfi_benchmark_category_join_preserves_all_declared_names() -> None:
+    candidate = benchmark_candidate()
+    rows = rows_from_jsonl(candidate.members[NORMALIZED_MEMBER])
+    assert {(row["subject"]["key"], row["values"]["benchmark_name"]) for row in rows} == {
+        ("1001", "Nifty 100"),
+        ("1001", "BSE 100"),
+        ("1002", "CRISIL Composite Bond Fund Index"),
+    }
+    assert all(row["values"]["benchmark_id"] is None for row in rows)
+    assert all(row["values"]["effective_date"] is None for row in rows)
+    assert all(row["values"]["benchmark_basis"] == "curated_category_join" for row in rows)
+    assert candidate.manifest["basis"] == "curated"
+    assert candidate.manifest["partitions"][0]["state"] == "partial"
+    assert any(
+        error["code"] == "AMFI_BENCHMARK_SCHEME_CATEGORY_UNMATCHED"
+        for error in candidate.manifest["errors"]
+    )
+    assert candidate.members[AMFI_SCHEME_DATA_MEMBER] == RAW_SCHEME_DATA
+    assert AMFI_BENCHMARK_PROVENANCE_MEMBER in candidate.members
+    assert all(member["content_type"] != "text/html" for member in candidate.manifest["members"])
+    verify_amfi_benchmark_map_candidate(candidate.manifest, candidate.members, REGISTRY)
+    public = public_candidate(candidate, lane="amfi_benchmark_map", registry=REGISTRY)
+    assert public.manifest["dataset_id"] == "mf_benchmark_map"
+    assert public.manifest["provider_id"] == "amfi"
+    assert public.manifest["acquisition_route"] == "github"
+
+
+def test_amfi_benchmark_nextjs_projection_preserves_declared_indexes() -> None:
+    payload = {
+        "allBenchmarkData": {
+            "equity": [
+                {
+                    "Category": "Equity Schemes",
+                    "FundCategory": "Large Cap Fund",
+                    "NSEIndexName": "Nifty 100",
+                    "BSEIndex": "BSE 100",
+                    "CRISILIndexName": "CRISIL Large Cap Index",
+                }
+            ]
+        }
+    }
+    frame = json.dumps(payload)
+    html = f"<script>self.__next_f.push([1,{json.dumps(frame)}])</script>".encode()
+    projection = json.loads(benchmark_page_projection(html, tab="equitySchemes"))
+    assert projection["categories"] == [
+        {
+            "category": "Equity Schemes",
+            "subcategory": "Large Cap Fund",
+            "benchmarks": [
+                {"name": "BSE 100", "source_column": "BSEIndex"},
+                {"name": "CRISIL Large Cap Index", "source_column": "CRISILIndexName"},
+                {"name": "Nifty 100", "source_column": "NSEIndexName"},
+            ],
+        }
+    ]
+
+
+def test_amfi_benchmark_missing_scheme_category_is_reported() -> None:
+    raw = (
+        b"AMC,Code,Scheme Name,Scheme Type,Scheme Category\n"
+        b"Example AMC,1001,Large Fund,Open Ended,Equity Scheme - Large Cap Fund\n"
+        b"Example AMC,1002,Unknown Fund,Open Ended,\n"
+    )
+    candidate = build_amfi_benchmark_map_candidate(
+        raw,
+        benchmark_projections(),
+        DateRange(BENCHMARK_DAY, BENCHMARK_DAY),
+        fetched_at=datetime(2026, 12, 4, 4, tzinfo=UTC),
+        created_at=datetime(2026, 12, 4, 4, tzinfo=UTC),
+        collector_commit="b" * 40,
+        registry=REGISTRY,
+    )
+    rows = rows_from_jsonl(candidate.members[NORMALIZED_MEMBER])
+    assert {row["subject"]["key"] for row in rows} == {"1001"}
+    unmatched = next(
+        error
+        for error in candidate.manifest["errors"]
+        if error["code"] == "AMFI_BENCHMARK_SCHEME_CATEGORY_UNMATCHED"
+    )
+    assert "1 scheme(s)" in unmatched["message"]
+
+
+def test_amfi_benchmark_ambiguous_scheme_category_is_rejected() -> None:
+    raw = (
+        b"AMC,Code,Scheme Name,Scheme Type,Scheme Category\n"
+        b"Example AMC,1001,One Fund,Open Ended,Equity Scheme - Large Cap Fund\n"
+        b"Example AMC,1001,One Fund,Open Ended,Debt Scheme - Banking & PSU Fund\n"
+    )
+    with pytest.raises(CollectorError, match="AMFI_BENCHMARK_SCHEME_CATEGORY_AMBIGUOUS"):
+        build_amfi_benchmark_map_candidate(
+            raw,
+            benchmark_projections(),
+            DateRange(BENCHMARK_DAY, BENCHMARK_DAY),
+            fetched_at=datetime(2026, 12, 4, 4, tzinfo=UTC),
+            created_at=datetime(2026, 12, 4, 4, tzinfo=UTC),
+            collector_commit="b" * 40,
+            registry=REGISTRY,
+        )
+
+
+def test_amfi_benchmark_source_projection_tampering_is_rejected() -> None:
+    original = benchmark_candidate()
+    members = dict(original.members)
+    path = "raw/amfi_benchmark_equitySchemes.json"
+    projection = json.loads(members[path])
+    projection["categories"][0]["benchmarks"][0]["name"] = "Tampered Index"
+    members[path] = encode(projection)
+    with pytest.raises(CollectorError, match="AMFI_BENCHMARK_RAW_MISMATCH"):
+        verify_amfi_benchmark_map_candidate(original.manifest, members, REGISTRY)
+
+
+def test_amfi_benchmark_snapshot_identity_ignores_fetch_timestamps() -> None:
+    first = public_candidate(benchmark_candidate(), lane="amfi_benchmark_map", registry=REGISTRY)
+    later = public_candidate(
+        benchmark_candidate(fetched_at=datetime(2026, 12, 4, 8, tzinfo=UTC)),
+        lane="amfi_benchmark_map",
+        registry=REGISTRY,
+    )
+    assert first.manifest["snapshot_id"] == later.manifest["snapshot_id"]
+    assert first.manifest["created_at"] != later.manifest["created_at"]
+    assert first.manifest["fetched_at"] != later.manifest["fetched_at"]
+
+
+def test_amfi_benchmark_transport_allows_only_fixed_routes() -> None:
+    hosts = frozenset({"portal.amfiindia.com", "www.amfiindia.com"})
+    assert (
+        _trusted_host(
+            "https://portal.amfiindia.com/DownloadSchemeData_Po.aspx?mf=0",
+            hosts,
+            package_e_query="amfi_scheme_data",
+        )
+        == "portal.amfiindia.com"
+    )
+    with pytest.raises(FetchError, match="UNTRUSTED_URL"):
+        _trusted_host(
+            "https://portal.amfiindia.com/DownloadSchemeData_Po.aspx?mf=1",
+            hosts,
+            package_e_query="amfi_scheme_data",
+        )
+    with pytest.raises(FetchError, match="UNTRUSTED_URL"):
+        _trusted_host(
+            "https://www.amfiindia.com/otherdata/listofbenchmarkindices?tab=unknown",
+            hosts,
+            package_e_query="amfi_benchmark_equity",
+        )
+
+
+def test_amfi_benchmark_collector_uses_only_fixed_offline_fixtures(tmp_path: Path) -> None:
+    class FixtureResponse:
+        status = 200
+
+        def __init__(self, content: bytes, content_type: str):
+            self.content = content
+            self.content_type = content_type
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+        def getheader(self, name: str):
+            if name == "Content-Type":
+                return self.content_type
+            if name == "Content-Length":
+                return str(len(self.content))
+            return None
+
+        def read1(self, size: int):
+            content, self.content = self.content[:size], self.content[size:]
+            return content
+
+        def close(self):
+            return None
+
+    scheme_url = "https://portal.amfiindia.com/DownloadSchemeData_Po.aspx?mf=0"
+    pages = {
+        f"https://www.amfiindia.com/otherdata/listofbenchmarkindices?tab={tab}": (
+            BENCHMARK_HTML,
+            "text/html",
+        )
+        for tab in AMFI_BENCHMARK_PAGE_TABS
+    }
+    fixtures = {scheme_url: (RAW_SCHEME_DATA, "text/csv"), **pages}
+    calls = []
+
+    def open_fixture(url: str, _headers, _timeout):
+        calls.append(url)
+        content, media = fixtures[url]
+        return FixtureResponse(content, media)
+
+    ist_today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
+    candidate = collect_candidate(
+        BlobStore(tmp_path / "cache"),
+        lane="amfi_benchmark_map",
+        window=DateRange(ist_today, ist_today),
+        collector_commit="b" * 40,
+        registry=REGISTRY,
+        open_response=open_fixture,
+    )
+    assert set(calls) == set(fixtures)
+    assert len(calls) == 1 + len(AMFI_BENCHMARK_PAGE_TABS)
+    verify_amfi_benchmark_map_candidate(candidate.manifest, candidate.members, REGISTRY)
 
 
 def test_amfi_aum_candidate_preserves_quarterly_components() -> None:

@@ -442,6 +442,48 @@ BSE_ACTIONS_HEADERS = {
 
 
 _PACKAGE_E_QUERY = {
+    "amfi_scheme_data": (
+        "portal.amfiindia.com",
+        "/DownloadSchemeData_Po.aspx",
+        re.compile(r"mf=0"),
+        "text/csv",
+    ),
+    "amfi_benchmark_debt": (
+        "www.amfiindia.com",
+        "/otherdata/listofbenchmarkindices",
+        re.compile(r"tab=debtSchemes"),
+        "text/html",
+    ),
+    "amfi_benchmark_equity": (
+        "www.amfiindia.com",
+        "/otherdata/listofbenchmarkindices",
+        re.compile(r"tab=equitySchemes"),
+        "text/html",
+    ),
+    "amfi_benchmark_equity_sectoral": (
+        "www.amfiindia.com",
+        "/otherdata/listofbenchmarkindices",
+        re.compile(r"tab=equitySectoral"),
+        "text/html",
+    ),
+    "amfi_benchmark_equity_thematic": (
+        "www.amfiindia.com",
+        "/otherdata/listofbenchmarkindices",
+        re.compile(r"tab=equityThematic"),
+        "text/html",
+    ),
+    "amfi_benchmark_hybrid": (
+        "www.amfiindia.com",
+        "/otherdata/listofbenchmarkindices",
+        re.compile(r"tab=hybridSchemes"),
+        "text/html",
+    ),
+    "amfi_benchmark_solution": (
+        "www.amfiindia.com",
+        "/otherdata/listofbenchmarkindices",
+        re.compile(r"tab=solutionOriented"),
+        "text/html",
+    ),
     "amfi_aum_years": (
         "www.amfiindia.com",
         "/api/average-aum-schemewise",

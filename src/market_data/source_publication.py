@@ -80,6 +80,13 @@ SOURCE_LANES: dict[str, SourceLane] = {
         collector="amfi_metadata",
         acquisition_route="github",
     ),
+    "amfi_benchmark_map": _lane(
+        "mf_benchmark_map",
+        "amfi",
+        "amfi_benchmark_category_join",
+        collector="amfi_metadata",
+        acquisition_route="github",
+    ),
     "nsdl_fpi": _lane(
         "flows_fpi_monthly",
         "nsdl",
