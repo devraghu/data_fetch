@@ -1,0 +1,73 @@
+# Operator-approved single bounded unprotected-branch test; never scheduled.
+name: AMFI bounded data-branch test
+
+on:
+  workflow_dispatch:
+    inputs:
+      start:
+        description: First observation date (YYYY-MM-DD)
+        type: string
+        required: true
+      end:
+        description: Last observation date (YYYY-MM-DD)
+        type: string
+        required: true
+      accept_unprotected_test:
+        description: Accept one bounded publication to the unprotected data branch
+        type: boolean
+        required: true
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    if: >-
+      github.repository == 'devraghu/data_fetch' &&
+      github.ref == 'refs/heads/main' &&
+      github.event_name == 'workflow_dispatch' &&
+      inputs.accept_unprotected_test == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: collector
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          path: collector
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: data
+          path: data-branch
+          persist-credentials: true
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065b # v5
+        with:
+          python-version: "3.12"
+      - name: Validate bounded request without fetching
+        env:
+          START_DATE: ${{ inputs.start }}
+          END_DATE: ${{ inputs.end }}
+        run: |
+          python - <<'PY'
+          import os
+          from datetime import date
+          start = date.fromisoformat(os.environ["START_DATE"])
+          end = date.fromisoformat(os.environ["END_DATE"])
+          if not 0 <= (end - start).days < 30:
+              raise SystemExit("BOUNDED_TEST_WINDOW_REQUIRED")
+          PY
+      - name: Install trusted collector revision
+        run: python -m pip install .
+      - name: Publish one AMFI snapshot and verify fetched bytes
+        env:
+          START_DATE: ${{ inputs.start }}
+          END_DATE: ${{ inputs.end }}
+        run: |
+          market-data source --lane amfi_nav \
+            --start "$START_DATE" --end "$END_DATE" \
+            --confirm-publication --data-repo "$GITHUB_WORKSPACE/data-branch"

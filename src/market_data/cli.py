@@ -1,4 +1,4 @@
-"""Machine-readable fixture collection. No live mode or implicit fallback."""
+"""Fixed-lane market-data collection, explicit source publication, and fixtures."""
 
 import argparse
 import json
@@ -21,6 +21,17 @@ from market_data.publication_test import (
     TEST_SOURCE_REF,
     TEST_TASK,
     build_publication_test_candidate,
+)
+from market_data.source_publication import (
+    SOURCE_LANES,
+    SourcePublicationError,
+    collect_source,
+    collector_commit,
+    default_source_window,
+    public_candidate,
+    publish_snapshot,
+    validate_data_checkout,
+    write_snapshot_directory,
 )
 
 
@@ -48,6 +59,8 @@ def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     if args and args[0] == "publish-test":
         return publish_test(args[1:])
+    if args and args[0] == "source":
+        return source(args[1:])
     return collect_fixture(args)
 
 
@@ -172,6 +185,134 @@ def publish_test(argv: list[str]) -> int:
         0,
     )
 
+
+def source(argv: list[str]) -> int:
+    """Collect one fixed source lane; publication needs explicit confirmation."""
+    parser = Parser(
+        prog="market-data source",
+        allow_abbrev=False,
+        description=(
+            "Collect one reviewed source lane. Use --confirm-publication and a "
+            "trusted data-branch checkout to publish."
+        ),
+    )
+    parser.add_argument("--lane", required=True, choices=sorted(SOURCE_LANES))
+    parser.add_argument("--start", help="First observation date, YYYY-MM-DD.")
+    parser.add_argument("--end", help="Last observation date, YYYY-MM-DD.")
+    parser.add_argument("--document-id", type=int)
+    parser.add_argument("--dry-run", action="store_true", help="Validate the request only.")
+    parser.add_argument("--output-dir", type=Path, help="Retain the prepared snapshot locally.")
+    parser.add_argument("--confirm-publication", action="store_true")
+    parser.add_argument("--data-repo", type=Path, help="Clean checkout of devraghu/data_fetch:data.")
+
+    try:
+        args = parser.parse_args(argv)
+        if (args.start is None) != (args.end is None):
+            raise UsageError
+        if args.start is None:
+            window = default_source_window(args.lane)
+        else:
+            window = DateRange(parse_day(args.start), parse_day(args.end))
+        lane = SOURCE_LANES[args.lane]
+        if lane.document_id_required:
+            if type(args.document_id) is not int or not 1 <= args.document_id <= 99_999_999:
+                raise UsageError
+        elif args.document_id is not None:
+            raise UsageError
+        if args.confirm_publication != (args.data_repo is not None):
+            raise UsageError
+        if args.dry_run and (
+            args.confirm_publication or args.output_dir is not None
+        ):
+            raise UsageError
+        if args.confirm_publication:
+            args.data_repo = validate_data_checkout(args.data_repo)
+    except UsageError:
+        return emit(
+            {"schema_version": 1, "state": "failed", "stage": "request", "code": "USAGE"},
+            2,
+        )
+    except (SourcePublicationError, ValueError, OSError):
+        return emit(
+            {
+                "schema_version": 1,
+                "state": "blocked",
+                "stage": "request",
+                "code": "INVALID_SOURCE_REQUEST",
+            },
+            2,
+        )
+
+    result: dict[str, object] = {
+        "schema_version": 1,
+        "lane": args.lane,
+        "task": SOURCE_LANES[args.lane].task.fields(),
+        "requested": window.fields(),
+    }
+    if args.dry_run:
+        return emit({**result, "state": "planned"}, 0)
+
+    stage = "fetch"
+    try:
+        registry = load_registry()
+        commit = collector_commit()
+        with tempfile.TemporaryDirectory(prefix="market-data-source-cas-") as root:
+            candidate = collect_source(
+                BlobStore(Path(root)),
+                lane=args.lane,
+                window=window,
+                collector_commit=commit,
+                registry=registry,
+                document_id=args.document_id,
+            )
+        stage = "validate"
+        candidate = public_candidate(candidate, lane=args.lane, registry=registry)
+        result.update(
+            source_ref=candidate.manifest["source_ref"],
+            rights_ref=candidate.manifest["rights_ref"],
+            snapshot=candidate.manifest["snapshot_id"],
+            members=len(candidate.members),
+        )
+        if args.confirm_publication:
+            stage = "publish"
+            _, published_commit, state = publish_snapshot(
+                candidate,
+                repo=args.data_repo,
+                registry=registry,
+                output=args.output_dir,
+            )
+            return emit(
+                {
+                    **result,
+                    "state": state,
+                    "stage": "readback",
+                    "repository": "devraghu/data_fetch",
+                    "path": (
+                        f"datasets/{candidate.manifest['dataset_id']}/"
+                        f"{candidate.manifest['provider_id']}/"
+                        f"{candidate.manifest['acquisition_route']}/"
+                        f"{candidate.manifest['snapshot_id']}"
+                    ),
+                    "commit": published_commit,
+                },
+                0,
+            )
+        if args.output_dir is not None:
+            stage = "stage"
+            output = args.output_dir.expanduser().absolute()
+            write_snapshot_directory(candidate, output)
+            result["staged"] = True
+        return emit({**result, "state": "prepared", "stage": stage}, 0)
+    except SourcePublicationError as exc:
+        code = str(exc)
+        if not re.fullmatch(r"[A-Z0-9_]{1,80}", code):
+            code = "SOURCE_PUBLICATION_FAILED"
+        return emit({**result, "state": "blocked", "stage": stage, "code": code}, 1)
+    except (ValueError, OSError, RecursionError):
+        return emit(
+            {**result, "state": "failed", "stage": stage, "code": "SOURCE_OPERATION_FAILED"},
+            1,
+        )
 
 def collect_fixture(argv: list[str]) -> int:
     parser = Parser(prog="market-data", allow_abbrev=False, description=__doc__)

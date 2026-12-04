@@ -14,6 +14,7 @@ from market_data.package_e import (
     PackageEError,
     build_nse_participant_oi_package,
     verify_package_e_candidate,
+    verify_nse_participant_oi_package,
 )
 from market_data.package_e_bullion import (
     BULLION_PROXY_SOURCE_REF,
@@ -109,6 +110,7 @@ from market_data.package_e_sgb import (
     parse_rbi_sgb_index,
     verify_rbi_sgb_event_candidate,
     verify_rbi_sgb_notification_candidate,
+    verify_sgb_quotes_package,
 )
 from market_data.package_e_yahoo_fx import build_inr_candidate, collect_inr_candidate, inr_symbol
 from market_data.packages import encode, retain_members
@@ -343,6 +345,15 @@ def verify_manual_native(doc: Document, artifacts: dict[str, bytes], registry: D
         raise ValueError("PACKAGE_E_MANUAL_NATIVE_BASELINE_REQUIRED")
     if source in _NATIVE_VERIFIERS:
         _NATIVE_VERIFIERS[source](doc, artifacts, registry)
+        return
+    if source in {
+        "nse_cm_udiff_bhavcopy_csv",
+        "nse_cm_legacy_sgb_bhavcopy_csv",
+    }:
+        verify_sgb_quotes_package(doc, artifacts, registry)
+        return
+    if source == "nsccl_fao_participant_oi_csv":
+        verify_nse_participant_oi_package(doc, artifacts, registry)
         return
     part = doc["partitions"][0]
     range_ = part["expected_range"]

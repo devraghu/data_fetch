@@ -550,17 +550,30 @@ def safe_path_or_null(value: Any) -> None:
 def _private_evidence_members(doc: Document) -> None:
     dataset, acquisition = doc["dataset_id"], doc["acquisition_route"]
     if any(item["content_type"] == "application/zip" for item in doc["members"]):
-        require(
-            (dataset, doc["provider_id"], acquisition) == ("sgb_quotes", "nse", "local_direct")
-            and doc["classification"] == "private_market"
-            and doc["delivery_host"] == "local"
-            and doc["source_ref"] in {"nse_cm_udiff_bhavcopy_csv", "nse_cm_legacy_sgb_bhavcopy_csv"}
+        zip_source = (
+            (dataset, doc["provider_id"], acquisition)
+            == ("sgb_quotes", "nse", "local_direct")
+            and doc["source_ref"]
+            in {"nse_cm_udiff_bhavcopy_csv", "nse_cm_legacy_sgb_bhavcopy_csv"}
             and all(
                 item["role"] == "raw"
                 for item in doc["members"]
                 if item["content_type"] == "application/zip"
-            ),
-            "ZIP evidence is private NSE SGB source data",
+            )
+        )
+        private_nse_zip = (
+            zip_source
+            and doc["classification"] == "private_market"
+            and doc["delivery_host"] == "local"
+        )
+        granted_public_nse_zip = (
+            zip_source
+            and doc["classification"] == "public_eligible"
+            and doc["delivery_host"] == "github"
+        )
+        require(
+            private_nse_zip or granted_public_nse_zip,
+            "ZIP evidence is scoped to the NSE SGB source",
         )
     if any(item["content_type"] == "text/html" for item in doc["members"]):
         require(

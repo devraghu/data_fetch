@@ -1,0 +1,606 @@
+"""Fixed-lane source collection and append-only data-branch publication."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta
+from hashlib import sha256
+from pathlib import Path
+from urllib.parse import urlsplit
+from zoneinfo import ZoneInfo
+
+from market_data import contracts_v1 as contract
+from market_data.artifacts import BlobStore
+from market_data.collector import CandidatePackage, DateRange, TaskKey
+from market_data.github_proof import REPOSITORY
+from market_data.packages import PublicationGrant, encode
+
+OPERATOR_RIGHTS_REF = "operator_confirmed_stage1_publication_2026_11_20"
+_SNAPSHOT_PREFIX = "source-"
+_TIMESTAMP_FIELDS = ("created_at", "fetched_at")
+_NORMALIZED_MEMBER = "normalized/observations.jsonl"
+
+
+class SourcePublicationError(ValueError):
+    """A stable, safe-to-print source-publication failure."""
+
+
+@dataclass(frozen=True, slots=True)
+class SourceLane:
+    task: TaskKey
+    source_refs: frozenset[str]
+    collector: str = "package_e"
+    document_id_required: bool = False
+
+
+def _lane(
+    dataset: str,
+    provider: str,
+    source_refs: str | tuple[str, ...],
+    *,
+    collector: str = "package_e",
+    document_id_required: bool = False,
+) -> SourceLane:
+    refs = (source_refs,) if isinstance(source_refs, str) else source_refs
+    return SourceLane(
+        TaskKey(dataset, provider, "github" if collector == "amfi_nav" else "local_direct"),
+        frozenset(refs),
+        collector,
+        document_id_required,
+    )
+
+
+SOURCE_LANES: dict[str, SourceLane] = {
+    "amfi_nav": _lane("mf_nav", "amfi", "amfi_navall", collector="amfi_nav"),
+    "nsdl_fpi": _lane(
+        "flows_fpi_monthly",
+        "nsdl",
+        "nsdl_fpi_yearwise_rpttype6_html",
+        document_id_required=True,
+    ),
+    "rbi_sgb_event": _lane(
+        "sgb_events",
+        "rbi",
+        "rbi_sgb_redemption_press_release_html",
+        document_id_required=True,
+    ),
+    "rbi_policy_notice": _lane(
+        "policy_rates",
+        "rbi",
+        "rbi_press_release_notice_html",
+        document_id_required=True,
+    ),
+    "nse_sgb_quotes": _lane(
+        "sgb_quotes",
+        "nse",
+        ("nse_cm_udiff_bhavcopy_csv", "nse_cm_legacy_sgb_bhavcopy_csv"),
+    ),
+    "nse_participant_oi": _lane(
+        "flows_participant_oi", "nse", "nsccl_fao_participant_oi_csv"
+    ),
+    "rbi_reference_fx": _lane(
+        "fx_rates", "rbi", "rbi_reference_rate_archive_html"
+    ),
+    "usd_inr": _lane("fx_rates", "yahoo", "yahoo_chart_usd_inr"),
+    "eur_inr": _lane("fx_rates", "yahoo", "yahoo_chart_inr_pair"),
+    "gbp_inr": _lane("fx_rates", "yahoo", "yahoo_chart_inr_pair"),
+    "jpy_inr": _lane("fx_rates", "yahoo", "yahoo_chart_inr_pair"),
+    "nse_cash_flows": _lane(
+        "flows_cash", "nse", "nse_fiidii_trade_react_json"
+    ),
+    "tigzig_fpi_daily": _lane(
+        "flows_fpi_daily", "nsdl", "tigzig_tremor_india_fpi_daily_csv"
+    ),
+    "ibja_daily": _lane("bullion_observed", "ibja", "ibja_daily_report"),
+    "groww_cash_flows": _lane(
+        "flows_cash", "groww", "groww_cash_dashboard_html"
+    ),
+    "gold_futures_proxy": _lane(
+        "bullion_proxy", "yahoo", "yahoo_chart_gc_si_futures"
+    ),
+    "gold_purity_proxy": _lane(
+        "bullion_proxy", "yahoo", "yahoo_chart_gc_si_futures"
+    ),
+    "silver_futures_proxy": _lane(
+        "bullion_proxy", "yahoo", "yahoo_chart_gc_si_futures"
+    ),
+    "silver_purity_proxy": _lane(
+        "bullion_proxy", "yahoo", "yahoo_chart_gc_si_futures"
+    ),
+    "fred_cpi": _lane("cpi", "fred", "fred_fredgraph_csv"),
+    "investing_10y": _lane(
+        "rates_10y", "investing", "investing_api_historical_24014"
+    ),
+    "oecd_cpi": _lane("cpi", "oecd", "oecd_india_cpi_sdmx_csv"),
+    "rbi_handbook_policy": _lane(
+        "policy_rates", "rbi", "rbi_handbook_table_40_html"
+    ),
+    "rbi_handbook_reserve_ratio": _lane(
+        "policy_rates", "rbi", "rbi_handbook_table_40_html"
+    ),
+    "investing_10y_page": _lane(
+        "rates_10y", "investing", "investing_in10y_historical_page"
+    ),
+    "mospi_cpi": _lane("cpi", "mospi", "mospi_cpi_api_2024_general"),
+}
+
+SOURCE_GRANTS = frozenset(
+    PublicationGrant(REPOSITORY, lane.task, source_ref, OPERATOR_RIGHTS_REF)
+    for lane in SOURCE_LANES.values()
+    for source_ref in lane.source_refs
+)
+
+
+def _git(repo: Path, *args: str, check: bool = True) -> str:
+    result = subprocess.run(
+        ["git", "-C", str(repo), *args],
+        check=False,
+        capture_output=True,
+        text=True,
+        env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+    )
+    if check and result.returncode:
+        raise SourcePublicationError("SOURCE_REPOSITORY_COMMAND_FAILED")
+    return result.stdout.strip()
+
+
+def collector_commit() -> str:
+    root = _collector_root()
+    result = subprocess.run(
+        ["git", "-C", str(root), "rev-parse", "HEAD"],
+        check=False,
+        capture_output=True,
+        text=True,
+        env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+    )
+    value = result.stdout.strip()
+    if result.returncode or not re.fullmatch(r"[0-9a-f]{40}", value):
+        raise SourcePublicationError("COLLECTOR_COMMIT_REQUIRED")
+    if _git(root, "status", "--porcelain", "--untracked-files=all"):
+        raise SourcePublicationError("COLLECTOR_CHECKOUT_DIRTY")
+    return value
+
+
+def _collector_root() -> Path:
+    result = subprocess.run(
+        ["git", "rev-parse", "--show-toplevel"],
+        check=False,
+        capture_output=True,
+        text=True,
+        env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+    )
+    if result.returncode:
+        raise SourcePublicationError("COLLECTOR_CHECKOUT_REQUIRED")
+    try:
+        return Path(result.stdout.strip()).resolve(strict=True)
+    except OSError:
+        raise SourcePublicationError("COLLECTOR_CHECKOUT_REQUIRED") from None
+
+
+def _stable_member_bytes(path: str, content: bytes) -> bytes:
+    """Exclude fetch-time provenance from identity, but retain it in stored bytes."""
+    if path != _NORMALIZED_MEMBER:
+        return content
+    rows: list[bytes] = []
+    for line in content.splitlines():
+        row = contract.strict_json(line)
+        if not isinstance(row, dict):
+            raise SourcePublicationError("NORMALIZED_MEMBER_INVALID")
+        row.pop("fetched_at", None)
+        rows.append(encode(row))
+    result = b"\n".join(rows)
+    if content.endswith(b"\n"):
+        result += b"\n"
+    return result
+
+
+def _repository_is_trusted(repo: Path) -> bool:
+    origin = _git(repo, "remote", "get-url", "origin", check=False)
+    if not origin or any(char.isspace() for char in origin):
+        return False
+    if origin == "git@github.com:devraghu/data_fetch.git":
+        return True
+    if origin == "ssh://git@github.com/devraghu/data_fetch.git":
+        return True
+    try:
+        parsed = urlsplit(origin)
+        port = parsed.port
+    except ValueError:
+        return False
+    return (
+        parsed.scheme == "https"
+        and parsed.hostname == "github.com"
+        and port in {None, 443}
+        and parsed.username is None
+        and parsed.password is None
+        and not parsed.query
+        and not parsed.fragment
+        and parsed.path.removesuffix(".git") == "/devraghu/data_fetch"
+    )
+
+
+def validate_data_checkout(repo: Path) -> Path:
+    """Require a clean checkout of the exact public repository's data branch."""
+    try:
+        resolved = repo.resolve(strict=True)
+    except OSError:
+        raise SourcePublicationError("DATA_CHECKOUT_UNAVAILABLE") from None
+    if (
+        not resolved.is_dir()
+        or _git(resolved, "rev-parse", "--show-toplevel") != str(resolved)
+        or _git(resolved, "branch", "--show-current") != "data"
+        or not _repository_is_trusted(resolved)
+        or _git(resolved, "status", "--porcelain", "--untracked-files=all")
+    ):
+        raise SourcePublicationError("UNTRUSTED_OR_DIRTY_DATA_CHECKOUT")
+    return resolved
+
+
+def default_source_window(lane: str, today: date | None = None) -> DateRange:
+    if lane not in SOURCE_LANES:
+        raise SourcePublicationError("SOURCE_LANE_NOT_ALLOWED")
+    today = (
+        datetime.now(ZoneInfo("Asia/Kolkata")).date()
+        if lane == "amfi_nav" and today is None
+        else datetime.now(UTC).date()
+        if today is None
+        else today
+    )
+    if lane == "amfi_nav":
+        return DateRange(today - timedelta(days=29), today)
+    try:
+        from market_data.package_e_run import default_collection_window
+
+        return default_collection_window(lane, today)
+    except ValueError:
+        raise SourcePublicationError("SOURCE_DATE_RANGE_REQUIRED") from None
+
+
+def collect_source(
+    store: BlobStore,
+    *,
+    lane: str,
+    window: DateRange,
+    collector_commit: str,
+    registry: contract.Document,
+    document_id: int | None = None,
+) -> CandidatePackage:
+    spec = SOURCE_LANES.get(lane)
+    if spec is None:
+        raise SourcePublicationError("SOURCE_LANE_NOT_ALLOWED")
+    if spec.document_id_required:
+        if type(document_id) is not int or not 1 <= document_id <= 99_999_999:
+            raise SourcePublicationError("SOURCE_DOCUMENT_ID_REQUIRED")
+    elif document_id is not None:
+        raise SourcePublicationError("SOURCE_DOCUMENT_ID_NOT_ALLOWED")
+
+    if spec.collector == "amfi_nav":
+        from market_data.amfi_collect import collect_navall
+        from market_data.transport import https_response
+
+        candidate = collect_navall(
+            store,
+            window,
+            collector_commit=collector_commit,
+            open_response=https_response,
+        )
+    else:
+        from market_data.package_e_run import collect_candidate
+
+        candidate = collect_candidate(
+            store,
+            lane=lane,
+            window=window,
+            collector_commit=collector_commit,
+            registry=registry,
+            document_id=document_id,
+        )
+    if any(candidate.manifest.get(key) != value for key, value in spec.task.fields().items()):
+        raise SourcePublicationError("SOURCE_TASK_MISMATCH")
+    if candidate.manifest.get("source_ref") not in spec.source_refs:
+        raise SourcePublicationError("SOURCE_REF_NOT_GRANTED")
+    return candidate
+
+
+def public_candidate(
+    candidate: CandidatePackage,
+    *,
+    lane: str,
+    registry: contract.Document,
+) -> CandidatePackage:
+    """Verify a source candidate, apply the exact grant, and bind stable identity."""
+    spec = SOURCE_LANES.get(lane)
+    if spec is None:
+        raise SourcePublicationError("SOURCE_LANE_NOT_ALLOWED")
+    manifest = json.loads(encode(candidate.manifest))
+    task = TaskKey(
+        manifest.get("dataset_id", ""),
+        manifest.get("provider_id", ""),
+        manifest.get("acquisition_route", ""),
+    )
+    grant = PublicationGrant(
+        REPOSITORY,
+        task,
+        manifest.get("source_ref", ""),
+        OPERATOR_RIGHTS_REF,
+    )
+    if (
+        task != spec.task
+        or manifest.get("source_ref") not in spec.source_refs
+        or grant not in SOURCE_GRANTS
+    ):
+        raise SourcePublicationError("PUBLICATION_GRANT_REQUIRED")
+    if manifest.get("kind") != "baseline" or manifest.get("parent_id") is not None:
+        raise SourcePublicationError("SOURCE_BASELINE_REQUIRED")
+    if any(
+        member.get("content_type") == "text/html"
+        for member in manifest.get("members", [])
+    ):
+        raise SourcePublicationError("RAW_HTML_NOT_PUBLIC_ELIGIBLE")
+
+    try:
+        if spec.collector == "amfi_nav":
+            from market_data.amfi_nav_package import verify_amfi_nav_baseline
+
+            verify_amfi_nav_baseline(manifest, candidate.members, registry)
+        else:
+            from market_data.package_e_run import verify_manual_native
+
+            verify_manual_native(manifest, candidate.members, registry)
+    except (KeyError, TypeError, ValueError):
+        raise SourcePublicationError("SOURCE_EVIDENCE_VERIFICATION_FAILED") from None
+
+    manifest.update(
+        delivery_host="github",
+        classification="public_eligible",
+        rights_ref=OPERATOR_RIGHTS_REF,
+        published_at=None,
+    )
+    stable = {
+        key: value
+        for key, value in manifest.items()
+        if key not in {"snapshot_id", "base_id", *_TIMESTAMP_FIELDS}
+    }
+    stable["members"] = json.loads(encode(manifest["members"]))
+    stable_members = {member["path"]: member for member in stable["members"]}
+    for path, content in candidate.members.items():
+        normalized = _stable_member_bytes(path, content)
+        if normalized != content:
+            stable_members[path]["sha256"] = sha256(normalized).hexdigest()
+            stable_members[path]["size_bytes"] = len(normalized)
+    snapshot = _SNAPSHOT_PREFIX + sha256(encode(stable)).hexdigest()
+    manifest.update(snapshot_id=snapshot, base_id=snapshot, parent_id=None, sequence=0)
+    try:
+        contract.manifest(manifest, registry)
+        if spec.collector == "amfi_nav":
+            rows = [
+                contract.strict_json(line)
+                for line in candidate.members["normalized/observations.jsonl"].splitlines()
+                if line
+            ]
+            contract.verify_records(manifest, rows, registry)
+        else:
+            from market_data.package_e import verify_package_e_candidate
+
+            verify_package_e_candidate(manifest, candidate.members, registry)
+    except (KeyError, TypeError, ValueError):
+        raise SourcePublicationError("PUBLIC_PACKAGE_VALIDATION_FAILED") from None
+    return CandidatePackage(manifest, dict(candidate.members))
+
+
+def _snapshot_path(manifest: contract.Document) -> str:
+    return "/".join(
+        (
+            "datasets",
+            manifest["dataset_id"],
+            manifest["provider_id"],
+            manifest["acquisition_route"],
+            manifest["snapshot_id"],
+        )
+    )
+
+
+def _target_directory(repo: Path, target: str) -> Path:
+    root = repo.resolve(strict=True)
+    result = root.joinpath(*target.split("/"))
+    for ancestor in (result, *result.parents):
+        if ancestor == root.parent:
+            break
+        if ancestor.exists() and ancestor.is_symlink():
+            raise SourcePublicationError("DATA_SNAPSHOT_PATH_UNSAFE")
+    if not result.resolve(strict=False).is_relative_to(root):
+        raise SourcePublicationError("DATA_SNAPSHOT_PATH_UNSAFE")
+    return result
+
+
+def _reuse_existing_manifest(
+    candidate: CandidatePackage,
+    *,
+    repo: Path,
+    target: str,
+    registry: contract.Document,
+) -> CandidatePackage:
+    """Reuse first-fetch timestamps only when an immutable snapshot is identical."""
+    path = _target_directory(repo, target)
+    if not path.exists():
+        return candidate
+    if not path.is_dir() or path.is_symlink():
+        raise SourcePublicationError("SNAPSHOT_PATH_COLLISION")
+
+    expected_paths = {"manifest.json", *candidate.members}
+    actual_paths: set[str] = set()
+    for item in path.rglob("*"):
+        if item.is_symlink() or item.name.startswith("."):
+            raise SourcePublicationError("EXISTING_SNAPSHOT_UNSAFE")
+        if item.is_file():
+            metadata = item.stat()
+            if not stat.S_ISREG(metadata.st_mode) or metadata.st_mode & 0o111:
+                raise SourcePublicationError("EXISTING_SNAPSHOT_UNSAFE")
+            actual_paths.add(item.relative_to(path).as_posix())
+    if actual_paths != expected_paths:
+        raise SourcePublicationError("SNAPSHOT_PATH_COLLISION")
+
+    try:
+        old_manifest = contract.strict_json((path / "manifest.json").read_bytes())
+        contract.manifest(old_manifest, registry)
+        old_members = {
+            name: (path / name).read_bytes() for name in candidate.members
+        }
+        for name, content in candidate.members.items():
+            previous = old_members[name]
+            if name == _NORMALIZED_MEMBER:
+                if _stable_member_bytes(name, previous) != _stable_member_bytes(name, content):
+                    raise SourcePublicationError("SNAPSHOT_ID_COLLISION")
+            elif previous != content:
+                raise SourcePublicationError("SNAPSHOT_ID_COLLISION")
+        candidate_manifest = json.loads(encode(candidate.manifest))
+        for key in _TIMESTAMP_FIELDS:
+            candidate_manifest[key] = old_manifest[key]
+        old_descriptors = {
+            member["path"]: member for member in old_manifest["members"]
+        }
+        for descriptor in candidate_manifest["members"]:
+            if descriptor["path"] == _NORMALIZED_MEMBER:
+                descriptor.update(old_descriptors[_NORMALIZED_MEMBER])
+        if candidate_manifest != old_manifest:
+            raise SourcePublicationError("SNAPSHOT_ID_COLLISION")
+    except SourcePublicationError:
+        raise
+    except (OSError, KeyError, TypeError, ValueError):
+        raise SourcePublicationError("EXISTING_SNAPSHOT_INVALID") from None
+    return CandidatePackage(old_manifest, old_members)
+
+
+def write_snapshot_directory(candidate: CandidatePackage, output: Path) -> Path:
+    """Write a new validated snapshot directory without overwriting existing files."""
+    if output.exists() or output.is_symlink():
+        raise SourcePublicationError("OUTPUT_PATH_ALREADY_EXISTS")
+    parent = output.parent
+    try:
+        parent_resolved = parent.resolve(strict=True)
+    except OSError:
+        raise SourcePublicationError("OUTPUT_PARENT_UNAVAILABLE") from None
+    if not parent_resolved.is_dir():
+        raise SourcePublicationError("OUTPUT_PARENT_UNSAFE")
+    output = parent_resolved / output.name
+    if output.exists() or output.is_symlink():
+        raise SourcePublicationError("OUTPUT_PATH_ALREADY_EXISTS")
+
+    try:
+        output.mkdir()
+        for name, content in candidate.members.items():
+            contract.safe_path(name)
+            path = output.joinpath(*name.split("/"))
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("xb") as target:
+                target.write(content)
+        with (output / "manifest.json").open("xb") as target:
+            target.write(encode(candidate.manifest) + b"\n")
+    except (OSError, ValueError):
+        shutil.rmtree(output, ignore_errors=True)
+        raise SourcePublicationError("SNAPSHOT_STAGING_FAILED") from None
+    return output
+
+
+def _verify_remote_snapshot(
+    repo: Path,
+    *,
+    target: str,
+    manifest: contract.Document,
+    members: dict[str, bytes],
+) -> str:
+    _git(repo, "fetch", "origin", "refs/heads/data")
+    commit = _git(repo, "rev-parse", "FETCH_HEAD")
+    if not re.fullmatch(r"[0-9a-f]{40}", commit):
+        raise SourcePublicationError("DATA_BRANCH_READBACK_FAILED")
+    for name, content in {
+        "manifest.json": encode(manifest) + b"\n",
+        **members,
+    }.items():
+        path = f"{target}/{name}"
+        readback = subprocess.run(
+            ["git", "-C", str(repo), "show", f"FETCH_HEAD:{path}"],
+            check=False,
+            capture_output=True,
+        )
+        if readback.returncode or readback.stdout != content:
+            raise SourcePublicationError("DATA_BRANCH_READBACK_FAILED")
+    return commit
+
+
+def publish_snapshot(
+    candidate: CandidatePackage,
+    *,
+    repo: Path,
+    registry: contract.Document,
+    output: Path | None = None,
+) -> tuple[Path, str, str]:
+    """Publish through the append-only writer and verify the fetched branch tree."""
+    repo = validate_data_checkout(repo)
+    target = _snapshot_path(candidate.manifest)
+    _target_directory(repo, target)
+    candidate = _reuse_existing_manifest(
+        candidate, repo=repo, target=target, registry=registry
+    )
+
+    if output is not None:
+        output = output.expanduser().absolute()
+        if output.resolve(strict=False).is_relative_to(repo) or repo.is_relative_to(
+            output.resolve(strict=False)
+        ):
+            raise SourcePublicationError("OUTPUT_OVERLAPS_DATA_CHECKOUT")
+        snapshot_dir = write_snapshot_directory(candidate, output)
+        cleanup = False
+    else:
+        temporary = tempfile.TemporaryDirectory(prefix="market-data-source-")
+        snapshot_dir = Path(temporary.name) / "snapshot"
+        cleanup = True
+        write_snapshot_directory(candidate, snapshot_dir)
+
+    script = _collector_root() / "scripts" / "publish_data_branch.py"
+    if not script.is_file():
+        raise SourcePublicationError("DATA_BRANCH_WRITER_UNAVAILABLE")
+    message = (
+        f"Publish {candidate.manifest['dataset_id']} "
+        f"{candidate.manifest['snapshot_id'][:20]}"
+    )
+    result = subprocess.run(
+        [
+            os.fspath(Path(sys.executable)),
+            os.fspath(script),
+            "--repo",
+            os.fspath(repo),
+            "--source",
+            os.fspath(snapshot_dir),
+            "--target",
+            target,
+            "--message",
+            message,
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+        env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+    )
+    if result.returncode:
+        if cleanup:
+            temporary.cleanup()
+        raise SourcePublicationError("DATA_BRANCH_PUBLISH_FAILED")
+    if cleanup:
+        temporary.cleanup()
+    commit = _verify_remote_snapshot(
+        repo,
+        target=target,
+        manifest=candidate.manifest,
+        members=candidate.members,
+    )
+    state = "no_change" if "DATA_BRANCH_NO_CHANGE" in result.stdout else "published"
+    return snapshot_dir, commit, state

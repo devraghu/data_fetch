@@ -8,5 +8,6 @@ docs/
 /src/*.egg-info/
 /tests/*
 !/tests/test_data_branch_publish.py
+!/tests/test_source_publication.py
 README.md
 .env
