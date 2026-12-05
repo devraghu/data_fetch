@@ -44,10 +44,29 @@ from market_data.index_tri_package import (
     parse_nifty_tri_form,
     verify_nifty_tri_candidate,
 )
+from market_data.equity_lifecycle_package import (
+    build_equity_lifecycle_candidate,
+    default_equity_lifecycle_window,
+    verify_equity_lifecycle_candidate,
+)
 from market_data.nse_equity_master_package import (
     NSE_EQUITY_MASTER_URL,
     collect_nse_equity_master_candidate,
     verify_nse_equity_master_candidate,
+)
+from market_data.rates_short_tenor_package import (
+    RATES_SHORT_METADATA_MEMBER,
+    build_rates_short_tenor_candidate,
+    default_rates_short_window,
+    verify_rates_short_tenor_candidate,
+)
+from market_data.mf_scheme_identity_package import (
+    TIGZIG_SCHEME_MASTER_METADATA_MEMBER,
+    TIGZIG_SCHEME_MASTER_RAW_MEMBER,
+    TIGZIG_SCHEME_MASTER_URL,
+    build_tigzig_scheme_master_candidate,
+    default_tigzig_scheme_master_window,
+    verify_tigzig_scheme_master_candidate,
 )
 from market_data.package_e import NORMALIZED_MEMBER, rows_from_jsonl
 from market_data.package_e_run import collect_candidate
@@ -311,9 +330,14 @@ def init_data_checkout(tmp_path: Path) -> Path:
 
 
 def test_source_lane_allowlist_and_grants_are_fixed() -> None:
-    assert len(SOURCE_LANES) == 43
-    assert len(SOURCE_GRANTS) == 36
+    assert len(SOURCE_LANES) == 46
+    assert len(SOURCE_GRANTS) == 39
     assert SOURCE_LANES["amfi_scheme_master"].task.acquisition_route == "github"
+    assert SOURCE_LANES["tigzig_scheme_master"].task.fields() == {
+        "dataset_id": "mf_scheme_master",
+        "provider_id": "tigzig",
+        "acquisition_route": "github",
+    }
     assert SOURCE_LANES["amfi_aum"].task.acquisition_route == "github"
     assert SOURCE_LANES["amfi_benchmark_map"].task.acquisition_route == "github"
     assert SOURCE_LANES["trendlyne_profiles"].task.acquisition_route == "github"
@@ -374,6 +398,201 @@ def test_amfi_benchmark_default_window_is_current_snapshot() -> None:
     assert default_source_window("amfi_benchmark_map", BENCHMARK_DAY) == DateRange(
         BENCHMARK_DAY, BENCHMARK_DAY
     )
+
+
+def _tigzig_scheme_master_fixture() -> bytes:
+    output = io.StringIO(newline="")
+    writer = csv.writer(output, lineterminator="\n")
+    writer.writerow(
+        (
+            "scheme_code",
+            "isin",
+            "isin2",
+            "scheme_name",
+            "amc",
+            "scheme_type",
+            "category",
+            "category_sub",
+            "category_group_clean",
+            "category_group",
+            "scheme_plan",
+            "scheme_option",
+            "first_date",
+            "last_date",
+            "is_active",
+            "is_stale",
+            "txic_code",
+            "aaum_cr_quarterly_avg",
+            "aaum_quarter",
+            "aaum_quarter_end",
+            "nav_date",
+            "nav",
+        )
+    )
+    writer.writerow(
+        (
+            "1001",
+            "",
+            "",
+            "Current Scheme",
+            "Example AMC",
+            "Open Ended Schemes",
+            "Equity Scheme",
+            "Large Cap Fund",
+            "equity",
+            "Equity Schemes",
+            "Direct",
+            "Growth",
+            "2020-01-03",
+            "2026-12-04",
+            "true",
+            "false",
+            "txic-1001",
+            "123.45",
+            "2026-Q3",
+            "2026-09-30",
+            "2026-12-04",
+            "12.34",
+        )
+    )
+    writer.writerow(
+        (
+            "1002",
+            "",
+            "",
+            "Historical Scheme",
+            "Example AMC",
+            "Open Ended Schemes",
+            "Debt Scheme",
+            "Income Fund",
+            "debt",
+            "Debt Schemes",
+            "Regular",
+            "Growth",
+            "2005-04-01",
+            "2016-08-15",
+            "false",
+            "false",
+            "txic-1002",
+            "",
+            "",
+            "",
+            "2016-08-15",
+            "10.10",
+        )
+    )
+    return output.getvalue().encode()
+
+
+def test_tigzig_master_is_identity_only_and_rebuilds_from_csv() -> None:
+    raw = _tigzig_scheme_master_fixture()
+    timestamp = datetime(2026, 12, 5, tzinfo=ZoneInfo("Asia/Kolkata"))
+    requested = default_tigzig_scheme_master_window(date(2026, 12, 5))
+    candidate = build_tigzig_scheme_master_candidate(
+        raw,
+        requested=requested,
+        fetched_at=timestamp,
+        created_at=timestamp,
+        collector_commit="b" * 40,
+        registry=REGISTRY,
+    )
+
+    rows = rows_from_jsonl(candidate.members[NORMALIZED_MEMBER])
+    assert len(rows) == 2
+    assert all(row["dataset_id"] == "mf_scheme_master" for row in rows)
+    assert all(row["subject"]["namespace"] == "amfi" for row in rows)
+    historical = next(row for row in rows if row["provider_key"] == "1002")
+    assert historical["values"]["name"] == "Historical Scheme"
+    assert historical["values"]["source_status"] is None
+    assert historical["values"]["effective_date"] is None
+    assert historical["values"]["launch_date"] is None
+    assert historical["values"]["isin_growth"] is None
+    metadata = json.loads(candidate.members[TIGZIG_SCHEME_MASTER_METADATA_MEMBER])
+    assert "is_active (45-day NAV-recency heuristic)" in metadata["not_normalized"]
+    assert any("no merger" in item for item in metadata["limitations"])
+    verify_tigzig_scheme_master_candidate(candidate.manifest, candidate.members, REGISTRY)
+    public = public_candidate(candidate, lane="tigzig_scheme_master", registry=REGISTRY)
+    assert public.manifest["classification"] == "public_eligible"
+
+    tampered = dict(candidate.members)
+    tampered[TIGZIG_SCHEME_MASTER_RAW_MEMBER] = raw.replace(
+        b"Historical Scheme", b"Renamed Scheme"
+    )
+    with pytest.raises(CollectorError, match="TIGZIG_SCHEME_MASTER_EVIDENCE_MISMATCH"):
+        verify_tigzig_scheme_master_candidate(candidate.manifest, tampered, REGISTRY)
+
+
+def test_tigzig_master_is_current_snapshot_only_and_collector_dispatches(
+    tmp_path: Path,
+) -> None:
+    assert default_source_window("tigzig_scheme_master", date(2026, 12, 5)) == DateRange(
+        date(2026, 12, 5), date(2026, 12, 5)
+    )
+    raw = _tigzig_scheme_master_fixture()
+
+    class FixtureResponse:
+        status = 200
+
+        def __init__(self) -> None:
+            self.content = raw
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+        def getheader(self, name: str):
+            if name == "Content-Type":
+                return "text/csv"
+            if name == "Content-Length":
+                return str(len(self.content))
+            return None
+
+        def read1(self, size: int):
+            content, self.content = self.content[:size], self.content[size:]
+            return content
+
+        def close(self):
+            return None
+
+    calls = []
+
+    def open_fixture(url: str, _headers, _timeout):
+        calls.append(url)
+        return FixtureResponse()
+
+    today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
+    candidate = collect_candidate(
+        BlobStore(tmp_path / "cache"),
+        lane="tigzig_scheme_master",
+        window=DateRange(today, today),
+        collector_commit="b" * 40,
+        registry=REGISTRY,
+        open_response=open_fixture,
+    )
+    assert calls == [TIGZIG_SCHEME_MASTER_URL]
+    verify_tigzig_scheme_master_candidate(candidate.manifest, candidate.members, REGISTRY)
+    with pytest.raises(CollectorError, match="TIGZIG_SCHEME_MASTER_CURRENT_SNAPSHOT_ONLY"):
+        collect_candidate(
+            BlobStore(tmp_path / "out-of-range-cache"),
+            lane="tigzig_scheme_master",
+            window=DateRange(today - timedelta(days=1), today),
+            collector_commit="b" * 40,
+            registry=REGISTRY,
+            open_response=lambda *_args: pytest.fail("invalid range must fail before network I/O"),
+        )
+
+    fetched = datetime(2026, 12, 5, tzinfo=ZoneInfo("Asia/Kolkata"))
+    with pytest.raises(CollectorError, match="TIGZIG_SCHEME_MASTER_CURRENT_SNAPSHOT_ONLY"):
+        build_tigzig_scheme_master_candidate(
+            raw,
+            requested=DateRange(date(2026, 12, 4), date(2026, 12, 5)),
+            fetched_at=fetched,
+            created_at=fetched,
+            collector_commit="b" * 40,
+            registry=REGISTRY,
+        )
 
 
 def test_trendlyne_default_windows_are_current_or_bounded_monthly_overlap() -> None:
@@ -2071,3 +2290,218 @@ def test_publish_is_immutable_reuses_timestamps_and_reads_back(
     reused_manifest = json.loads(git(checkout, "show", f"HEAD:{snapshot_path}/manifest.json"))
     assert reused_manifest["created_at"] == first.manifest["created_at"]
     assert reused_manifest["fetched_at"] == first.manifest["fetched_at"]
+
+
+def _rates_short_fixture() -> dict[int, bytes]:
+    starts = {91: date(1993, 1, 1), 182: date(2005, 4, 1), 364: date(1998, 4, 1)}
+    result = {}
+    for tenor, first_day in starts.items():
+        output = io.StringIO(newline="")
+        writer = csv.writer(output, lineterminator="\n")
+        writer.writerow(("date", f"{tenor}-day T-bill: cut-off yield"))
+        writer.writerow((first_day.isoformat(), "5.0"))
+        if tenor == 182:
+            writer.writerow(("2005-04-05", "6.0"))
+        writer.writerow(("2026-09-10", "7.1"))
+        writer.writerow(("2026-09-20", ""))
+        writer.writerow(("2026-09-25", "7.2"))
+        result[tenor] = output.getvalue().encode()
+    return result
+
+
+def test_rates_short_tenor_rebuilds_raw_event_yields_and_reports_snapshot_tail() -> None:
+    raws = _rates_short_fixture()
+    timestamp = datetime(2026, 12, 4, tzinfo=UTC)
+    requested = default_rates_short_window(date(2026, 12, 5))
+    candidate = build_rates_short_tenor_candidate(
+        raws,
+        requested=requested,
+        fetched_at=timestamp,
+        created_at=timestamp,
+        collector_commit="b" * 40,
+        registry=REGISTRY,
+    )
+    rows = rows_from_jsonl(candidate.members[NORMALIZED_MEMBER])
+    assert len(rows) == 10
+    assert all(row["frequency"] == "event" and row["unit"] == "percent" for row in rows)
+    assert all(row["basis"] == "auction_yield" for row in rows)
+    assert not any(row["observed"]["start"] == "2026-09-20" for row in rows)
+    assert candidate.manifest["partitions"][0]["missing"] == [
+        {"start": "2026-09-26", "end": "2026-12-05"}
+    ]
+    metadata = json.loads(candidate.members[RATES_SHORT_METADATA_MEMBER])
+    assert metadata["source_vintage_observed"] == "2026-10-08"
+    verify_rates_short_tenor_candidate(candidate.manifest, candidate.members, REGISTRY)
+    assert (
+        public_candidate(candidate, lane="rates_short_tenor", registry=REGISTRY).manifest[
+            "classification"
+        ]
+        == "public_eligible"
+    )
+
+    tampered = dict(candidate.members)
+    tampered["raw/rates_tbill_91.csv"] = raws[91].replace(b"7.2", b"7.3")
+    with pytest.raises(CollectorError, match="RATES_SHORT_TENOR_EVIDENCE_MISMATCH"):
+        verify_rates_short_tenor_candidate(candidate.manifest, tampered, REGISTRY)
+
+
+def test_rates_short_tenor_window_convention_empty_and_limits() -> None:
+    raws = _rates_short_fixture()
+    timestamp = datetime(2026, 12, 4, tzinfo=UTC)
+    assert default_rates_short_window(date(2026, 12, 5)) == DateRange(
+        date(1993, 1, 1), date(2026, 12, 5)
+    )
+    with pytest.raises(CollectorError, match="RATES_SHORT_TENOR_RECOVERY_WINDOW"):
+        build_rates_short_tenor_candidate(
+            raws,
+            requested=DateRange(date(2026, 8, 31), date(2026, 9, 30)),
+            fetched_at=timestamp,
+            created_at=timestamp,
+            collector_commit="b" * 40,
+            registry=REGISTRY,
+        )
+    with pytest.raises(CollectorError, match="RATES_SHORT_TENOR_NO_YIELD_ROWS_IN_WINDOW"):
+        build_rates_short_tenor_candidate(
+            raws,
+            requested=DateRange(date(2026, 8, 1), date(2026, 8, 5)),
+            fetched_at=timestamp,
+            created_at=timestamp,
+            collector_commit="b" * 40,
+            registry=REGISTRY,
+        )
+    candidate = build_rates_short_tenor_candidate(
+        raws,
+        requested=DateRange(date(2005, 4, 5), date(2005, 4, 5)),
+        fetched_at=timestamp,
+        created_at=timestamp,
+        collector_commit="b" * 40,
+        registry=REGISTRY,
+    )
+    rows = rows_from_jsonl(candidate.members[NORMALIZED_MEMBER])
+    assert [(row["values"]["tenor"], row["values"]["convention"]) for row in rows] == [
+        ("tbill_182_day", "actual_364")
+    ]
+
+
+def _equity_lifecycle_fixture() -> tuple[dict[str, bytes], dict[str, bytes]]:
+    event = {
+        "event_id": "event-2026-11-25-a",
+        "type": "listing",
+        "subtype": "suspension",
+        "effective_from": "2026-11-25",
+        "isin_at_event": "INE234A01025",
+        "confidence": 0.96,
+        "flags": [],
+        "sources": ["exchange_notice"],
+        "detail": "Trading suspended",
+    }
+    month = {
+        "key": "2026-11",
+        "field": "ex",
+        "count": 1,
+        "asOf": "2026-12-01",
+        "events": [
+            {
+                "id": event["event_id"],
+                "t": "listing",
+                "st": "suspension",
+                "slug": "fixture-issuer",
+                "ex": "2026-11-25",
+            }
+        ],
+    }
+    company = {
+        "issuer": {"slug": "fixture-issuer", "issuer_id": "issuer-123"},
+        "events": [event],
+    }
+    return (
+        {"2026-11": json.dumps(month, separators=(",", ":")).encode()},
+        {"fixture-issuer": json.dumps(company, separators=(",", ":")).encode()},
+    )
+
+
+def test_equity_lifecycle_rebuilds_dated_transitions_and_rejects_tampering() -> None:
+    month_payloads, company_payloads = _equity_lifecycle_fixture()
+    timestamp = datetime(2026, 12, 4, tzinfo=UTC)
+    requested = DateRange(date(2026, 11, 20), date(2026, 11, 30))
+    candidate = build_equity_lifecycle_candidate(
+        month_payloads,
+        company_payloads,
+        requested=requested,
+        fetched_at=timestamp,
+        created_at=timestamp,
+        collector_commit="b" * 40,
+        registry=REGISTRY,
+    )
+    rows = rows_from_jsonl(candidate.members[NORMALIZED_MEMBER])
+    assert len(rows) == 1
+    event = rows[0]["values"]["event"]
+    assert (event["status"], event["basis"], event["confidence"]) == (
+        "suspended",
+        "confirmed",
+        "high",
+    )
+    assert event["effective_from"] == "2026-11-25"
+    assert event["terminal"]["outcome"] == "terminal_outcome_unknown"
+    verify_equity_lifecycle_candidate(candidate.manifest, candidate.members, REGISTRY)
+    assert (
+        public_candidate(candidate, lane="equity_lifecycle_events", registry=REGISTRY).manifest[
+            "classification"
+        ]
+        == "public_eligible"
+    )
+
+    tampered = dict(candidate.members)
+    company_path = "raw/stocks_events/company_fixture-issuer.json"
+    tampered[company_path] = company_payloads["fixture-issuer"].replace(
+        b"Trading suspended", b"Trading resumed"
+    )
+    with pytest.raises(CollectorError, match="EQUITY_LIFECYCLE_EVIDENCE_MISMATCH"):
+        verify_equity_lifecycle_candidate(candidate.manifest, tampered, REGISTRY)
+
+
+def test_equity_lifecycle_bounds_empty_windows_and_indexed_date_fallback() -> None:
+    month_payloads, company_payloads = _equity_lifecycle_fixture()
+    timestamp = datetime(2026, 12, 4, tzinfo=UTC)
+    assert default_equity_lifecycle_window(date(2026, 12, 5)) == DateRange(
+        date(2026, 11, 6), date(2026, 12, 5)
+    )
+    with pytest.raises(CollectorError, match="EQUITY_LIFECYCLE_RECOVERY_WINDOW"):
+        build_equity_lifecycle_candidate(
+            month_payloads,
+            company_payloads,
+            requested=DateRange(date(2026, 11, 1), date(2026, 12, 1)),
+            fetched_at=timestamp,
+            created_at=timestamp,
+            collector_commit="b" * 40,
+            registry=REGISTRY,
+        )
+
+    no_event = json.loads(month_payloads["2026-11"])
+    no_event["events"][0]["ex"] = "2026-10-25"
+    outside_payload = {"2026-11": json.dumps(no_event).encode()}
+    with pytest.raises(CollectorError, match="EQUITY_LIFECYCLE_NO_EVENTS_IN_WINDOW"):
+        build_equity_lifecycle_candidate(
+            outside_payload,
+            {},
+            requested=DateRange(date(2026, 11, 20), date(2026, 11, 30)),
+            fetched_at=timestamp,
+            created_at=timestamp,
+            collector_commit="b" * 40,
+            registry=REGISTRY,
+        )
+
+    company = json.loads(company_payloads["fixture-issuer"])
+    del company["events"][0]["effective_from"]
+    company_payloads = {"fixture-issuer": json.dumps(company).encode()}
+    candidate = build_equity_lifecycle_candidate(
+        month_payloads,
+        company_payloads,
+        requested=DateRange(date(2026, 11, 20), date(2026, 11, 30)),
+        fetched_at=timestamp,
+        created_at=timestamp,
+        collector_commit="b" * 40,
+        registry=REGISTRY,
+    )
+    row = rows_from_jsonl(candidate.members[NORMALIZED_MEMBER])[0]
+    assert row["values"]["event"]["effective_from"] == "2026-11-25"

@@ -73,6 +73,12 @@ SOURCE_LANES: dict[str, SourceLane] = {
         collector="amfi_metadata",
         acquisition_route="github",
     ),
+    "tigzig_scheme_master": _lane(
+        "mf_scheme_master",
+        "tigzig",
+        "tigzig_mf_scheme_master_latest_snapshot_csv",
+        acquisition_route="github",
+    ),
     "amfi_aum": _lane(
         "mf_aum",
         "amfi",
@@ -184,6 +190,18 @@ SOURCE_LANES: dict[str, SourceLane] = {
         "sgb_cashflows",
         "indian_market_historical_data",
         "indian_market_historical_data_sgb_cash_flows_csv",
+        acquisition_route="github",
+    ),
+    "rates_short_tenor": _lane(
+        "rates_short_tenor",
+        "measure_of_india",
+        "measure_of_india_rbi_tbill_auction_csv",
+        acquisition_route="github",
+    ),
+    "equity_lifecycle_events": _lane(
+        "equity_lifecycle_events",
+        "stocks_events",
+        "stocks_events_lifecycle_api_json",
         acquisition_route="github",
     ),
     "rbi_policy_notice": _lane(
@@ -342,6 +360,7 @@ def default_source_window(lane: str, today: date | None = None) -> DateRange:
             in {
                 "amfi_nav",
                 "amfi_scheme_master",
+                "tigzig_scheme_master",
                 "amfi_aum",
                 "amfi_benchmark_map",
                 "trendlyne_profiles",
@@ -357,6 +376,8 @@ def default_source_window(lane: str, today: date | None = None) -> DateRange:
                 "nifty50_gross_tri",
                 "nifty50_net_tri",
                 "rbi_sgb_master",
+                "equity_lifecycle_events",
+                "rates_short_tenor",
             }
             else datetime.now(UTC).date()
         )

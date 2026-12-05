@@ -37,6 +37,7 @@ PORTABLE_IDENTITY_NAMESPACES = frozenset(
         "nse",
         "nsdl",
         "rbi",
+        "stocks_events",
         "yahoo",
     }
 )

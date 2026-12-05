@@ -22,6 +22,12 @@ from market_data.amfi_metadata_package import (
     verify_amfi_aum_candidate,
     verify_amfi_scheme_master_candidate,
 )
+from market_data.mf_scheme_identity_package import (
+    TIGZIG_SCHEME_MASTER_SOURCE_REF,
+    collect_tigzig_scheme_master_candidate,
+    default_tigzig_scheme_master_window,
+    verify_tigzig_scheme_master_candidate,
+)
 from market_data.artifacts import BlobStore
 from market_data.collector import CandidatePackage, DateRange, TaskKey
 from market_data.contracts_v1 import Document
@@ -174,6 +180,18 @@ from market_data.sgb_master_package import (
     default_rbi_sgb_master_window,
     verify_rbi_sgb_master_candidate,
 )
+from market_data.rates_short_tenor_package import (
+    RATES_SHORT_SOURCE_REF,
+    collect_rates_short_tenor_candidate,
+    default_rates_short_window,
+    verify_rates_short_tenor_candidate,
+)
+from market_data.equity_lifecycle_package import (
+    EQUITY_LIFECYCLE_SOURCE_REF,
+    collect_equity_lifecycle_candidate,
+    default_equity_lifecycle_window,
+    verify_equity_lifecycle_candidate,
+)
 from market_data.transport import (
     Downloader,
     FetchError,
@@ -205,6 +223,9 @@ SEED_BUILDERS = {
     "sgb_cashflow_seed": build_sgb_cashflow_seed_candidate,
 }
 _NATIVE_VERIFIERS: dict[str, Callable[[Document, dict[str, bytes], Document], None]] = {
+    TIGZIG_SCHEME_MASTER_SOURCE_REF: verify_tigzig_scheme_master_candidate,
+    RATES_SHORT_SOURCE_REF: verify_rates_short_tenor_candidate,
+    EQUITY_LIFECYCLE_SOURCE_REF: verify_equity_lifecycle_candidate,
     RBI_SGB_MASTER_PROJECTION_SOURCE_REF: verify_rbi_sgb_master_candidate,
     SGB_CASHFLOW_SEED_SOURCE_REF: verify_sgb_cashflow_seed_candidate,
     NIFTY_TRI_SOURCE_REF: verify_nifty_tri_candidate,
@@ -319,6 +340,12 @@ def default_collection_window(lane: str, today: date) -> DateRange:
         return default_rbi_sgb_master_window(today)
     if lane == "sgb_cashflow_seed":
         return default_sgb_cashflow_seed_window()
+    if lane == "rates_short_tenor":
+        return default_rates_short_window(today)
+    if lane == "tigzig_scheme_master":
+        return default_tigzig_scheme_master_window(today)
+    if lane == "equity_lifecycle_events":
+        return default_equity_lifecycle_window(today)
     if lane == "trendlyne_holdings":
         month_index = today.year * 12 + today.month - 1 - 11
         year, month = divmod(month_index, 12)
@@ -609,6 +636,7 @@ def collect_candidate(
             if lane
             in {
                 "amfi_scheme_master",
+                "tigzig_scheme_master",
                 "amfi_aum",
                 "amfi_benchmark_map",
                 "trendlyne_profiles",
@@ -624,6 +652,8 @@ def collect_candidate(
                 "nifty50_gross_tri",
                 "nifty50_net_tri",
                 "rbi_sgb_master",
+                "rates_short_tenor",
+                "equity_lifecycle_events",
             }
             else datetime.now(UTC).date()
         )
@@ -640,6 +670,14 @@ def collect_candidate(
         return collect_amfi_scheme_master(
             store,
             window,
+            collector_commit=collector_commit,
+            registry=registry,
+            open_response=open_response,
+        )
+    if lane == "tigzig_scheme_master":
+        return collect_tigzig_scheme_master_candidate(
+            store,
+            requested=window,
             collector_commit=collector_commit,
             registry=registry,
             open_response=open_response,
@@ -698,6 +736,22 @@ def collect_candidate(
         )
     if lane == "sgb_cashflow_seed":
         return collect_sgb_cashflow_seed_candidate(
+            store,
+            requested=window,
+            collector_commit=collector_commit,
+            registry=registry,
+            open_response=open_response,
+        )
+    if lane == "rates_short_tenor":
+        return collect_rates_short_tenor_candidate(
+            store,
+            requested=window,
+            collector_commit=collector_commit,
+            registry=registry,
+            open_response=open_response,
+        )
+    if lane == "equity_lifecycle_events":
+        return collect_equity_lifecycle_candidate(
             store,
             requested=window,
             collector_commit=collector_commit,
