@@ -607,6 +607,29 @@ def test_nse_equity_master_default_window_is_current_snapshot() -> None:
     assert default_source_window("nse_equity_master", today) == DateRange(today, today)
 
 
+def test_nse_sgb_quotes_default_window_is_one_local_session() -> None:
+    from market_data.package_e_run import default_collection_window
+
+    today = date(2026, 12, 4)
+    assert default_source_window("nse_sgb_quotes", today) == DateRange(today, today)
+    assert default_collection_window("nse_sgb_quotes", today) == DateRange(today, today)
+    assert default_source_window("nse_participant_oi", today) == DateRange(
+        date(2026, 12, 3), date(2026, 12, 3)
+    )
+    assert default_source_window("nse_participant_oi", date(2026, 12, 7)) == DateRange(
+        date(2026, 12, 4), date(2026, 12, 4)
+    )
+
+
+def test_nsdl_fpi_and_fred_cpi_have_automated_current_windows() -> None:
+    today = date(2026, 12, 4)
+    assert not SOURCE_LANES["nsdl_fpi"].document_id_required
+    assert default_source_window("nsdl_fpi", today) == DateRange(date(2026, 1, 1), today)
+    assert default_source_window("fred_cpi", today) == DateRange(
+        date(2026, 11, 1), date(2026, 11, 30)
+    )
+
+
 def test_corporate_action_defaults_are_current_date_anchored_and_bounded() -> None:
     today = date(2026, 12, 4)
     window = DateRange(today - timedelta(days=29), today)
@@ -2201,8 +2224,10 @@ def test_collector_commit_requires_a_clean_checkout(
         collector_commit()
 
 
-@pytest.mark.parametrize("lane", ["nsdl_fpi", "rbi_sgb_event", "rbi_policy_notice"])
-def test_document_lanes_require_an_explicit_source_id(tmp_path: Path, lane: str) -> None:
+@pytest.mark.parametrize("lane", ["rbi_sgb_event", "rbi_policy_notice"])
+def test_document_lanes_require_an_explicit_source_id(
+    tmp_path: Path, lane: str
+) -> None:
     with pytest.raises(SourcePublicationError, match="SOURCE_DOCUMENT_ID_REQUIRED"):
         collect_source(
             BlobStore(tmp_path / "cache"),

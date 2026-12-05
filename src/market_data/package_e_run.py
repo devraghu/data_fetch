@@ -318,7 +318,7 @@ _ROLLING_LANES = (
 
 
 def default_collection_window(lane: str, today: date) -> DateRange:
-    """Choose a recent overlap without expanding monthly releases into daily rows."""
+    """Choose current snapshots or bounded recent windows for daily collection."""
     yesterday = today - timedelta(days=1)
     if lane in {
         "nse_equity_eod",
@@ -330,6 +330,13 @@ def default_collection_window(lane: str, today: date) -> DateRange:
         "trendlyne_ter",
     }:
         return DateRange(today, today)
+    if lane == "nse_sgb_quotes":
+        return DateRange(today, today)
+    if lane == "nse_participant_oi":
+        session = yesterday
+        while session.weekday() >= 5:
+            session -= timedelta(days=1)
+        return DateRange(session, session)
     if lane in {"nse_corporate_actions", "bse_corporate_actions"}:
         return default_corporate_actions_window(today)
     if lane in {"nse_index_price", "nse_index_volatility"}:
@@ -346,6 +353,8 @@ def default_collection_window(lane: str, today: date) -> DateRange:
         return default_tigzig_scheme_master_window(today)
     if lane == "equity_lifecycle_events":
         return default_equity_lifecycle_window(today)
+    if lane == "nsdl_fpi":
+        return DateRange(date(today.year, 1, 1), today)
     if lane == "trendlyne_holdings":
         month_index = today.year * 12 + today.month - 1 - 11
         year, month = divmod(month_index, 12)
@@ -363,7 +372,7 @@ def default_collection_window(lane: str, today: date) -> DateRange:
     if lane in _ROLLING_LANES:
         return rolling_recovery_window(yesterday)
     last_month = today.replace(day=1) - timedelta(days=1)
-    if lane == "mospi_cpi":
+    if lane in {"fred_cpi", "mospi_cpi"}:
         return DateRange(last_month.replace(day=1), last_month)
     if lane == "oecd_cpi":
         preceding_month = last_month.replace(day=1) - timedelta(days=1)
@@ -651,6 +660,9 @@ def collect_candidate(
                 "nse_index_volatility",
                 "nifty50_gross_tri",
                 "nifty50_net_tri",
+                "nse_sgb_quotes",
+                "nse_participant_oi",
+                "nsdl_fpi",
                 "rbi_sgb_master",
                 "rates_short_tenor",
                 "equity_lifecycle_events",
@@ -1456,7 +1468,7 @@ def _collect_document(
     archive_policy_identity: bool = False,
 ) -> CandidatePackage:
     if lane == "nsdl_fpi":
-        year = datetime.now(UTC).year
+        year = datetime.now(ZoneInfo("Asia/Kolkata")).year
         if document_id is not None or not date(year, 1, 1) <= window.start <= window.end <= date(
             year, 12, 31
         ):
