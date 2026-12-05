@@ -1,5 +1,5 @@
 {
-  "fetched_at_utc": "2026-12-04T21:39:51+00:00",
+  "fetched_at_utc": "2026-12-05T19:25:13+00:00",
   "report_date": "04-Dec-2026",
   "runner": "github-actions",
   "sources": {
@@ -8,9 +8,9 @@
       "final_url": "https://portal.amfiindia.com/spages/NAVAll.txt",
       "status_code": 200,
       "content_type": "text/plain",
-      "bytes": 1534898,
+      "bytes": 1534905,
       "saved_path": "arthikamf/am/latest/raw/NAVAll.txt",
-      "sha256": "fe18f8e2ad61563c38e3d0af851a72ee28da2d539060af388a83e1073c386475",
+      "sha256": "72df678d68e0cca3036e2ccd9c58218e0d99b1875b232709d045e5f8bb261e89",
       "error": null
     },
     "aum_average_aum": {
