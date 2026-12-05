@@ -31,6 +31,11 @@ from market_data.corporate_actions_package import (
     NSE_CORPORATE_ACTIONS_SOURCE_REF,
     verify_corporate_actions_candidate,
 )
+from market_data.index_price_package import (
+    NSE_INDEX_PRICE_SOURCE_REF,
+    parse_nse_index_report,
+    verify_nse_index_candidate,
+)
 from market_data.nse_equity_master_package import (
     NSE_EQUITY_MASTER_URL,
     collect_nse_equity_master_candidate,
@@ -281,8 +286,8 @@ def init_data_checkout(tmp_path: Path) -> Path:
 
 
 def test_source_lane_allowlist_and_grants_are_fixed() -> None:
-    assert len(SOURCE_LANES) == 37
-    assert len(SOURCE_GRANTS) == 32
+    assert len(SOURCE_LANES) == 39
+    assert len(SOURCE_GRANTS) == 33
     assert SOURCE_LANES["amfi_scheme_master"].task.acquisition_route == "github"
     assert SOURCE_LANES["amfi_aum"].task.acquisition_route == "github"
     assert SOURCE_LANES["amfi_benchmark_map"].task.acquisition_route == "github"
@@ -298,6 +303,13 @@ def test_source_lane_allowlist_and_grants_are_fixed() -> None:
         "acquisition_route": "github",
     }
     assert SOURCE_LANES["bse_corporate_actions"].task.fields()["provider_id"] == "bse"
+    for lane in ("nse_index_price", "nse_index_volatility"):
+        assert SOURCE_LANES[lane].task.fields() == {
+            "dataset_id": "index_price",
+            "provider_id": "nse",
+            "acquisition_route": "github",
+        }
+        assert SOURCE_LANES[lane].source_refs == frozenset({NSE_INDEX_PRICE_SOURCE_REF})
     assert REGISTRY["dataset_fields"]["corporate_actions"][1:4] == [
         "event",
         "corporate_action",
@@ -340,6 +352,189 @@ def test_corporate_action_defaults_are_current_date_anchored_and_bounded() -> No
 
     assert default_collection_window("nse_corporate_actions", today) == window
     assert default_collection_window("bse_corporate_actions", today) == window
+
+
+def test_nse_index_defaults_are_current_date_anchored_and_bounded() -> None:
+    today = date(2026, 12, 4)
+    window = DateRange(today - timedelta(days=29), today)
+    for lane in ("nse_index_price", "nse_index_volatility"):
+        assert default_source_window(lane, today) == window
+    from market_data.package_e_run import default_collection_window
+
+    assert default_collection_window("nse_index_price", today) == window
+    assert default_collection_window("nse_index_volatility", today) == window
+
+
+def _nse_index_report(day: date, *names: str) -> bytes:
+    import csv
+    from io import StringIO
+
+    header = (
+        "Index Name",
+        "Index Date",
+        "Open Index Value",
+        "High Index Value",
+        "Low Index Value",
+        "Closing Index Value",
+        "Points Change",
+        "Change(%)",
+        "Volume",
+        "Turnover (Rs. Cr.)",
+        "P/E",
+        "P/B",
+        "Div Yield",
+    )
+    output = StringIO(newline="")
+    writer = csv.writer(output, lineterminator="\n")
+    writer.writerow(header)
+    for name in names:
+        close = "13500.25" if name == "Nifty 50" else "14.75"
+        writer.writerow(
+            (
+                name,
+                day.strftime("%d-%m-%Y"),
+                close,
+                close,
+                close,
+                close,
+                "0",
+                "0",
+                "123",
+                "",
+                "",
+                "",
+                "",
+            )
+        )
+    return output.getvalue().encode()
+
+
+def _index_response_fixtures(fixtures: dict[str, bytes], calls: list[str]):
+    class FixtureResponse:
+        status = 200
+
+        def __init__(self, content: bytes):
+            self.content = content
+            self.remaining = content
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+        def getheader(self, name: str):
+            if name == "Content-Type":
+                return "text/csv; charset=utf-8"
+            if name == "Content-Length":
+                return str(len(self.content))
+            return None
+
+        def read1(self, size: int):
+            content, self.remaining = self.remaining[:size], self.remaining[size:]
+            return content
+
+        def close(self):
+            return None
+
+    def open_fixture(url: str, _headers, _timeout):
+        calls.append(url)
+        return FixtureResponse(fixtures[url])
+
+    return open_fixture
+
+
+def test_nse_index_parser_rejects_header_and_session_mismatch() -> None:
+    day = date(2026, 12, 4)
+    raw = _nse_index_report(day, "Nifty 50")
+    with pytest.raises(CollectorError, match="NSE_INDEX_REPORT_SCHEMA"):
+        parse_nse_index_report(b"Index Name,wrong\n", day=day)
+    with pytest.raises(CollectorError, match="NSE_INDEX_REPORT_ROW"):
+        parse_nse_index_report(raw.replace(b"04-12-2026", b"03-12-2026"), day=day)
+
+
+def test_nse_index_lanes_split_vix_and_price_and_keep_missing_dates(
+    tmp_path: Path,
+) -> None:
+    from market_data.package_e_run import collect_candidate
+
+    requested = DateRange(date(2026, 12, 3), date(2026, 12, 5))
+    urls = {
+        day: ("https://nsearchives.nseindia.com/content/indices/" f"ind_close_all_{day:%d%m%Y}.csv")
+        for day in (
+            requested.start,
+            requested.start + timedelta(days=1),
+            requested.end,
+        )
+    }
+    fixtures = {
+        urls[requested.start]: _nse_index_report(
+            requested.start, "Nifty 50", "India VIX", "Unmapped Synthetic Index"
+        ),
+        urls[requested.start + timedelta(days=1)]: _nse_index_report(requested.start, "Nifty 50"),
+        urls[requested.end]: _nse_index_report(requested.end, "Nifty 50", "India VIX"),
+    }
+    # One report has an internally mismatched date and therefore becomes explicit
+    # missing coverage; the other two remain independently verifiable.
+    fixtures[urls[requested.start + timedelta(days=1)]] = fixtures[
+        urls[requested.start + timedelta(days=1)]
+    ].replace(b"04-12-2026", b"03-12-2026")
+    calls: list[str] = []
+    price = collect_candidate(
+        BlobStore(tmp_path / "price-cache"),
+        lane="nse_index_price",
+        window=requested,
+        collector_commit="c" * 40,
+        registry=REGISTRY,
+        open_response=_index_response_fixtures(fixtures, calls),
+    )
+    price_rows = rows_from_jsonl(price.members[NORMALIZED_MEMBER])
+    assert price.manifest["source_ref"] == NSE_INDEX_PRICE_SOURCE_REF
+    assert price.manifest["basis"] == "price"
+    assert {row["subject"]["key"] for row in price_rows} == {"NIFTY_50"}
+    assert len(price_rows) == 2
+    assert price.manifest["partitions"][0]["missing"] == [
+        {"start": "2026-12-04", "end": "2026-12-04"}
+    ]
+    assert any("1 report rows" in item["message"] for item in price.manifest["errors"])
+    assert len(calls) == 3
+    verify_nse_index_candidate(price.manifest, price.members, REGISTRY)
+
+    vix = collect_candidate(
+        BlobStore(tmp_path / "vix-cache"),
+        lane="nse_index_volatility",
+        window=DateRange(requested.start, requested.start),
+        collector_commit="c" * 40,
+        registry=REGISTRY,
+        open_response=_index_response_fixtures(
+            {urls[requested.start]: fixtures[urls[requested.start]]}, []
+        ),
+    )
+    vix_rows = rows_from_jsonl(vix.members[NORMALIZED_MEMBER])
+    assert vix.manifest["basis"] == "volatility"
+    assert len(vix_rows) == 1
+    assert vix_rows[0]["subject"]["key"] == "INDIA_VIX"
+    assert vix_rows[0]["values"]["close"] == "14.75"
+
+    raw_path = next(path for path in price.members if path.startswith("raw/nse/"))
+    tampered = dict(price.members)
+    tampered[raw_path] = tampered[raw_path].replace(b"13500.25", b"13501.25")
+    with pytest.raises(CollectorError, match="NSE_INDEX_PROJECTION_MISMATCH"):
+        verify_nse_index_candidate(price.manifest, tampered, REGISTRY)
+
+
+def test_nse_index_window_is_capped_before_network_io(tmp_path: Path) -> None:
+    from market_data.package_e_run import collect_candidate
+
+    with pytest.raises(CollectorError, match="NSE_INDEX_WINDOW"):
+        collect_candidate(
+            BlobStore(tmp_path / "cache"),
+            lane="nse_index_price",
+            window=DateRange(date(2026, 11, 1), date(2026, 12, 1)),
+            collector_commit="c" * 40,
+            registry=REGISTRY,
+            open_response=lambda *_args: pytest.fail("invalid range must fail before network I/O"),
+        )
 
 
 def _action_response_fixtures(fixtures: dict[str, bytes], calls: list[str]):

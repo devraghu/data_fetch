@@ -38,6 +38,12 @@ from market_data.equity_eod_package import (
     collect_equity_eod_candidate,
     verify_equity_eod_candidate,
 )
+from market_data.index_price_package import (
+    NSE_INDEX_PRICE_SOURCE_REF,
+    collect_nse_index_candidate,
+    default_nse_index_window,
+    verify_nse_index_candidate,
+)
 from market_data.nse_equity_master_package import (
     NSE_EQUITY_MASTER_SOURCE_REF,
     collect_nse_equity_master_candidate,
@@ -179,6 +185,7 @@ SEED_BUILDERS = {
     "sgb_cashflow_seed": build_sgb_cashflow_seed_candidate,
 }
 _NATIVE_VERIFIERS: dict[str, Callable[[Document, dict[str, bytes], Document], None]] = {
+    NSE_INDEX_PRICE_SOURCE_REF: verify_nse_index_candidate,
     NSE_CORPORATE_ACTIONS_SOURCE_REF: verify_corporate_actions_candidate,
     BSE_CORPORATE_ACTIONS_SOURCE_REF: verify_corporate_actions_candidate,
     NSE_EQUITY_EOD_SOURCE_REF: verify_equity_eod_candidate,
@@ -281,6 +288,8 @@ def default_collection_window(lane: str, today: date) -> DateRange:
         return DateRange(today, today)
     if lane in {"nse_corporate_actions", "bse_corporate_actions"}:
         return default_corporate_actions_window(today)
+    if lane in {"nse_index_price", "nse_index_volatility"}:
+        return default_nse_index_window(today)
     if lane == "trendlyne_holdings":
         month_index = today.year * 12 + today.month - 1 - 11
         year, month = divmod(month_index, 12)
@@ -581,6 +590,8 @@ def collect_candidate(
                 "bse_equity_eod",
                 "nse_corporate_actions",
                 "bse_corporate_actions",
+                "nse_index_price",
+                "nse_index_volatility",
             }
             else datetime.now(UTC).date()
         )
@@ -623,6 +634,15 @@ def collect_candidate(
             store,
             exchange="NSE" if lane == "nse_corporate_actions" else "BSE",
             requested=window,
+            collector_commit=collector_commit,
+            registry=registry,
+            open_response=open_response,
+        )
+    if lane in {"nse_index_price", "nse_index_volatility"}:
+        return collect_nse_index_candidate(
+            store,
+            requested=window,
+            basis="price" if lane == "nse_index_price" else "volatility",
             collector_commit=collector_commit,
             registry=registry,
             open_response=open_response,
