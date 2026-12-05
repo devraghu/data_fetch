@@ -20,6 +20,7 @@
     "mospi": ["monthly_release", "github", "local_direct"],
     "ibja": ["series_publication", "github", "local_direct"],
     "unknown_origin": ["unknown", "historical_seed"],
+    "indian_market_historical_data": ["pinned_seed", "github"],
     "curated": ["evidence_event", "private_manual"]
   },
   "curated_datasets": ["mf_benchmark_map"],
@@ -43,7 +44,7 @@
     "flows_fpi_daily": ["nsdl", "day", "inr_crore", "fpi_net", "flow_scope", "nsdl_reporting_date:date? total_net_inr_crore:decimal total_net_usd_million:decimal equity_net_inr_crore:decimal equity_net_usd_million:decimal debt_net_inr_crore:decimal debt_net_usd_million:decimal debt_general_net_inr_crore:decimal debt_general_net_usd_million:decimal debt_vrr_net_inr_crore:decimal? debt_vrr_net_usd_million:decimal? debt_far_net_inr_crore:decimal? debt_far_net_usd_million:decimal? hybrid_net_inr_crore:decimal? hybrid_net_usd_million:decimal? mutual_funds_net_inr_crore:decimal? mutual_funds_net_usd_million:decimal? aif_net_inr_crore:decimal? aif_net_usd_million:decimal? equity_buy_inr_crore:decimal equity_sell_inr_crore:decimal equity_exchange_net_inr_crore:decimal? equity_primary_net_inr_crore:decimal? nsdl_usdinr_rate:decimal"],
     "flows_fpi_monthly": ["nsdl", "month", "inr_crore", "fpi_net", "flow_scope", "equity_net:decimal debt_net:decimal total_net:decimal?"],
     "sgb_master": ["rbi nse icici_direct", "event snapshot", "mixed_disclosure", "issue_terms", "tranche", "isin:id? exchange:exchange? symbol:id? nse_symbol:id? bse_symbol:id? issue_date:date maturity_date:date? early_redemption_from:date? coupon_percent:decimal? issue_price_inr:decimal? terms:text?"],
-    "sgb_cashflows": ["rbi", "event", "inr_per_unit", "scheduled confirmed", "tranche", "cashflow_type:id amount:decimal? methodology:id?"],
+    "sgb_cashflows": ["rbi indian_market_historical_data", "event", "inr_per_unit inr_per_gram", "scheduled confirmed", "tranche", "cashflow_type:id amount:decimal? methodology:id?"],
     "sgb_quotes": ["nse bse", "session snapshot", "inr_per_unit", "trade quote eod", "tranche", "exchange:exchange price:decimal open:decimal? high:decimal? low:decimal? previous_close:decimal? ltp:decimal? volume:count? turnover_inr:decimal? last_trade_date:date?"],
     "sgb_events": ["rbi", "event", "inr_per_unit", "announced confirmed", "tranche", "event_type:id redemption_date:date? redemption_price:decimal?"],
     "rates_10y": ["investing", "day session", "percent", "yield", "series", "tenor:id convention:id close:decimal open:decimal? high:decimal? low:decimal? change:decimal? change_unit:id?"],

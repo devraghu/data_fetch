@@ -180,6 +180,12 @@ SOURCE_LANES: dict[str, SourceLane] = {
         "rbi_sgb_notification_projection_json",
         acquisition_route="github",
     ),
+    "sgb_cashflow_seed": _lane(
+        "sgb_cashflows",
+        "indian_market_historical_data",
+        "indian_market_historical_data_sgb_cash_flows_csv",
+        acquisition_route="github",
+    ),
     "rbi_policy_notice": _lane(
         "policy_rates",
         "rbi",

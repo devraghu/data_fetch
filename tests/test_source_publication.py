@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import csv
+import io
 import json
 import subprocess
 from datetime import UTC, date, datetime, timedelta
@@ -50,6 +52,16 @@ from market_data.nse_equity_master_package import (
 from market_data.package_e import NORMALIZED_MEMBER, rows_from_jsonl
 from market_data.package_e_run import collect_candidate
 from market_data.packages import encode
+from market_data.sgb_cashflow_package import (
+    SGB_CASHFLOW_SEED_COMMIT,
+    SGB_CASHFLOW_SEED_END,
+    SGB_CASHFLOW_SEED_PIN_MEMBER,
+    SGB_CASHFLOW_SEED_RAW_MEMBER,
+    SGB_CASHFLOW_SEED_SOURCE_REF,
+    SGB_CASHFLOW_SEED_START,
+    _git_blob_sha1,
+    verify_sgb_cashflow_seed_candidate,
+)
 from market_data.sgb_master_package import (
     RBI_SGB_MASTER_BASELINE_START,
     verify_rbi_sgb_master_candidate,
@@ -299,8 +311,8 @@ def init_data_checkout(tmp_path: Path) -> Path:
 
 
 def test_source_lane_allowlist_and_grants_are_fixed() -> None:
-    assert len(SOURCE_LANES) == 42
-    assert len(SOURCE_GRANTS) == 35
+    assert len(SOURCE_LANES) == 43
+    assert len(SOURCE_GRANTS) == 36
     assert SOURCE_LANES["amfi_scheme_master"].task.acquisition_route == "github"
     assert SOURCE_LANES["amfi_aum"].task.acquisition_route == "github"
     assert SOURCE_LANES["amfi_benchmark_map"].task.acquisition_route == "github"
@@ -338,6 +350,11 @@ def test_source_lane_allowlist_and_grants_are_fixed() -> None:
     assert SOURCE_LANES["rbi_sgb_master"].source_refs == frozenset(
         {RBI_SGB_MASTER_PROJECTION_SOURCE_REF}
     )
+    assert SOURCE_LANES["sgb_cashflow_seed"].task.fields() == {
+        "dataset_id": "sgb_cashflows",
+        "provider_id": "indian_market_historical_data",
+        "acquisition_route": "github",
+    }
     assert REGISTRY["dataset_fields"]["corporate_actions"][1:4] == [
         "event",
         "corporate_action",
@@ -840,6 +857,164 @@ def test_rbi_sgb_master_explicit_recovery_window_is_capped_before_io(
             open_response=lambda *_args: pytest.fail(
                 "overlong recovery must fail before network I/O"
             ),
+        )
+
+
+def _sgb_cashflow_seed_fixture() -> tuple[bytes, str]:
+    from market_data import contracts_v1 as contract
+
+    isin_prefix = "IN002023001"
+    isin = next(
+        candidate
+        for check in "0123456789"
+        if (candidate := isin_prefix + check) and _valid_isin(candidate, contract)
+    )
+    output = io.StringIO(newline="")
+    writer = csv.writer(output, lineterminator="\n")
+    writer.writerow(
+        ("Symbol", "Tranche", "ISIN", "Payment_Date", "Payment_Type", "Amount_Per_Gram")
+    )
+    writer.writerow(("SGB2023-24III", "2023-24 Series III", isin, "2024-06-30", "COUPON", "25.00"))
+    writer.writerow(
+        ("SGB2023-24III", "2023-24 Series III", isin, "2031-12-30", "REDEMPTION", "1000")
+    )
+    return output.getvalue().encode(), isin
+
+
+def _valid_isin(value: str, contract) -> bool:
+    try:
+        contract.isin(value)
+    except ValueError:
+        return False
+    return True
+
+
+def test_sgb_cashflow_seed_lane_publishes_pinned_derived_rows_with_caveats(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from market_data import sgb_cashflow_package as package
+    from market_data.package_e_run import collect_candidate
+
+    raw, isin = _sgb_cashflow_seed_fixture()
+    start, end = date(2024, 6, 30), date(2031, 12, 30)
+    monkeypatch.setattr(package, "SGB_CASHFLOW_SEED_SIZE", len(raw))
+    monkeypatch.setattr(package, "SGB_CASHFLOW_SEED_SHA256", sha256(raw).hexdigest())
+    monkeypatch.setattr(package, "SGB_CASHFLOW_SEED_GIT_BLOB", _git_blob_sha1(raw))
+    monkeypatch.setattr(package, "SGB_CASHFLOW_SEED_ROW_COUNT", 2)
+    monkeypatch.setattr(package, "SGB_CASHFLOW_SEED_START", start)
+    monkeypatch.setattr(package, "SGB_CASHFLOW_SEED_END", end)
+
+    class FixtureResponse:
+        status = 200
+
+        def __init__(self) -> None:
+            self.remaining = raw
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+        def getheader(self, name: str):
+            if name == "Content-Type":
+                return "text/plain; charset=utf-8"
+            if name == "Content-Length":
+                return str(len(raw))
+            return None
+
+        def read1(self, size: int):
+            chunk, self.remaining = self.remaining[:size], self.remaining[size:]
+            return chunk
+
+        def close(self) -> None:
+            return None
+
+    calls: list[str] = []
+
+    def open_fixture(url: str, _headers, _timeout):
+        calls.append(url)
+        return FixtureResponse()
+
+    candidate = collect_candidate(
+        BlobStore(tmp_path / "sgb-cashflow-cache"),
+        lane="sgb_cashflow_seed",
+        window=DateRange(start, end),
+        collector_commit="c" * 40,
+        registry=REGISTRY,
+        open_response=open_fixture,
+    )
+    assert len(calls) == 1
+    assert candidate.manifest["source_ref"] == SGB_CASHFLOW_SEED_SOURCE_REF
+    assert candidate.manifest["provider_id"] == "indian_market_historical_data"
+    assert candidate.manifest["unit"] == "inr_per_gram"
+    assert SGB_CASHFLOW_SEED_PIN_MEMBER in candidate.members
+    pin = json.loads(candidate.members[SGB_CASHFLOW_SEED_PIN_MEMBER])
+    assert pin["commit"] == SGB_CASHFLOW_SEED_COMMIT
+    assert pin["sha256"] == sha256(raw).hexdigest()
+    assert candidate.members[SGB_CASHFLOW_SEED_RAW_MEMBER] == raw
+
+    rows = rows_from_jsonl(candidate.members[NORMALIZED_MEMBER])
+    assert len(rows) == 2
+    assert all(row["subject"]["key"] == isin for row in rows)
+    assert all(row["basis"] == "scheduled" for row in rows)
+    assert all(row["data_class"] == "derived" for row in rows)
+    assert all(row["quality"] == "warning" for row in rows)
+    assert all(row["unit"] == "inr_per_gram" for row in rows)
+    assert {row["values"]["cashflow_type"] for row in rows} == {"coupon", "redemption"}
+    assert all(row["values"]["methodology"] for row in rows)
+
+    verify_sgb_cashflow_seed_candidate(candidate.manifest, candidate.members, REGISTRY)
+    public = public_candidate(candidate, lane="sgb_cashflow_seed", registry=REGISTRY)
+    assert public.manifest["delivery_host"] == "github"
+    verify_sgb_cashflow_seed_candidate(public.manifest, public.members, REGISTRY)
+
+    single_day = collect_candidate(
+        BlobStore(tmp_path / "sgb-cashflow-single-day-cache"),
+        lane="sgb_cashflow_seed",
+        window=DateRange(start, start),
+        collector_commit="c" * 40,
+        registry=REGISTRY,
+        open_response=open_fixture,
+    )
+    single_day_rows = rows_from_jsonl(single_day.members[NORMALIZED_MEMBER])
+    assert len(single_day_rows) == 1
+    assert single_day_rows[0]["values"]["cashflow_type"] == "coupon"
+
+    with pytest.raises(CollectorError, match="SGB_CASHFLOW_SEED_NO_ROWS_IN_WINDOW"):
+        package.build_sgb_cashflow_seed_candidate(
+            raw,
+            requested=DateRange(date(2026, 1, 1), date(2026, 1, 30)),
+            fetched_at=datetime(2026, 12, 5, tzinfo=UTC),
+            created_at=datetime(2026, 12, 5, tzinfo=UTC),
+            collector_commit="c" * 40,
+            registry=REGISTRY,
+        )
+
+    tampered = dict(public.members)
+    changed = rows_from_jsonl(tampered[NORMALIZED_MEMBER])
+    changed[0]["values"]["amount"] = "999"
+    tampered[NORMALIZED_MEMBER] = b"".join(encode(row) + b"\n" for row in changed)
+    with pytest.raises(CollectorError, match="SGB_CASHFLOW_SEED_PROJECTION_MISMATCH"):
+        verify_sgb_cashflow_seed_candidate(public.manifest, tampered, REGISTRY)
+
+
+def test_sgb_cashflow_seed_operator_window_is_bounded_before_io(tmp_path: Path) -> None:
+    from market_data.package_e_run import collect_candidate, default_collection_window
+
+    assert default_collection_window("sgb_cashflow_seed", date(2026, 12, 5)) == DateRange(
+        SGB_CASHFLOW_SEED_START, SGB_CASHFLOW_SEED_END
+    )
+    assert SGB_CASHFLOW_SEED_START == date(2016, 5, 30)
+    assert SGB_CASHFLOW_SEED_END == date(2032, 2, 21)
+    with pytest.raises(CollectorError, match="SGB_CASHFLOW_SEED_RECOVERY_WINDOW"):
+        collect_candidate(
+            BlobStore(tmp_path / "cache"),
+            lane="sgb_cashflow_seed",
+            window=DateRange(date(2026, 1, 1), date(2026, 1, 31)),
+            collector_commit="c" * 40,
+            registry=REGISTRY,
+            open_response=lambda *_args: pytest.fail("reject long range before network I/O"),
         )
 
 
