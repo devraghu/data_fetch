@@ -36,6 +36,11 @@ from market_data.index_price_package import (
     parse_nse_index_report,
     verify_nse_index_candidate,
 )
+from market_data.index_tri_package import (
+    NIFTY_TRI_SOURCE_REF,
+    parse_nifty_tri_form,
+    verify_nifty_tri_candidate,
+)
 from market_data.nse_equity_master_package import (
     NSE_EQUITY_MASTER_URL,
     collect_nse_equity_master_candidate,
@@ -286,8 +291,8 @@ def init_data_checkout(tmp_path: Path) -> Path:
 
 
 def test_source_lane_allowlist_and_grants_are_fixed() -> None:
-    assert len(SOURCE_LANES) == 39
-    assert len(SOURCE_GRANTS) == 33
+    assert len(SOURCE_LANES) == 41
+    assert len(SOURCE_GRANTS) == 34
     assert SOURCE_LANES["amfi_scheme_master"].task.acquisition_route == "github"
     assert SOURCE_LANES["amfi_aum"].task.acquisition_route == "github"
     assert SOURCE_LANES["amfi_benchmark_map"].task.acquisition_route == "github"
@@ -310,6 +315,13 @@ def test_source_lane_allowlist_and_grants_are_fixed() -> None:
             "acquisition_route": "github",
         }
         assert SOURCE_LANES[lane].source_refs == frozenset({NSE_INDEX_PRICE_SOURCE_REF})
+    for lane in ("nifty50_gross_tri", "nifty50_net_tri"):
+        assert SOURCE_LANES[lane].task.fields() == {
+            "dataset_id": "index_tri",
+            "provider_id": "nifty_indices",
+            "acquisition_route": "github",
+        }
+        assert SOURCE_LANES[lane].source_refs == frozenset({NIFTY_TRI_SOURCE_REF})
     assert REGISTRY["dataset_fields"]["corporate_actions"][1:4] == [
         "event",
         "corporate_action",
@@ -363,6 +375,17 @@ def test_nse_index_defaults_are_current_date_anchored_and_bounded() -> None:
 
     assert default_collection_window("nse_index_price", today) == window
     assert default_collection_window("nse_index_volatility", today) == window
+
+
+def test_nifty_tri_defaults_are_current_date_anchored_and_bounded() -> None:
+    today = date(2026, 12, 4)
+    window = DateRange(today - timedelta(days=29), today)
+    for lane in ("nifty50_gross_tri", "nifty50_net_tri"):
+        assert default_source_window(lane, today) == window
+    from market_data.package_e_run import default_collection_window
+
+    assert default_collection_window("nifty50_gross_tri", today) == window
+    assert default_collection_window("nifty50_net_tri", today) == window
 
 
 def _nse_index_report(day: date, *names: str) -> bytes:
@@ -534,6 +557,143 @@ def test_nse_index_window_is_capped_before_network_io(tmp_path: Path) -> None:
             collector_commit="c" * 40,
             registry=REGISTRY,
             open_response=lambda *_args: pytest.fail("invalid range must fail before network I/O"),
+        )
+
+
+def _nifty_tri_report(*rows: tuple[str, str, str, str, str]) -> bytes:
+    return encode(
+        [
+            {
+                "Index Name": index,
+                "Date": day,
+                "TotalReturnsIndex": total,
+                "NTR_Value": net,
+                "RequestNumber": request_number,
+            }
+            for index, day, total, net, request_number in rows
+        ]
+    )
+
+
+def _nifty_tri_response(raw: bytes, calls: list[tuple[str, str]]):
+    class FixtureResponse:
+        status = 200
+
+        def __init__(self):
+            self.remaining = raw
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+        def getheader(self, name: str):
+            if name == "Content-Type":
+                return "text/html; charset=utf-8"
+            if name == "Content-Length":
+                return str(len(raw))
+            return None
+
+        def read1(self, size: int):
+            chunk, self.remaining = self.remaining[:size], self.remaining[size:]
+            return chunk
+
+        def close(self):
+            return None
+
+    def open_fixture(url: str, _headers, _timeout, body: str):
+        calls.append((url, body))
+        return FixtureResponse()
+
+    return open_fixture
+
+
+def test_nifty_tri_form_emits_gross_and_net_separately_and_verifies(
+    tmp_path: Path,
+) -> None:
+    from market_data.package_e_run import collect_candidate
+
+    requested = DateRange(date(2026, 12, 3), date(2026, 12, 5))
+    raw = _nifty_tri_report(
+        ("NIFTY 50", "03 Dec 2026", "38800.65", "33675.08", "17"),
+        ("NIFTY 50", "05 Dec 2026", "39000.10", "33810.20", "22"),
+    )
+    calls: list[tuple[str, str]] = []
+    gross = collect_candidate(
+        BlobStore(tmp_path / "gross-cache"),
+        lane="nifty50_gross_tri",
+        window=requested,
+        collector_commit="c" * 40,
+        registry=REGISTRY,
+        open_post_response=_nifty_tri_response(raw, calls),
+    )
+    gross_rows = rows_from_jsonl(gross.members[NORMALIZED_MEMBER])
+    assert gross.manifest["source_ref"] == NIFTY_TRI_SOURCE_REF
+    assert gross.manifest["basis"] == "gross_tr"
+    assert [row["values"]["close"] for row in gross_rows] == ["38800.65", "39000.10"]
+    assert gross.manifest["partitions"][0]["missing"] == [
+        {"start": "2026-12-04", "end": "2026-12-04"}
+    ]
+    assert len(calls) == 1
+    assert calls[0][0] == "https://www.niftyindices.com/BackPage/getTotalReturnIndexString"
+    assert json.loads(calls[0][1]) == {
+        "cinfo": (
+            "{'name':'NIFTY 50','startDate':'03-Dec-2026','endDate':'05-Dec-2026',"
+            "'indexName':'NIFTY 50'}"
+        )
+    }
+    verify_nifty_tri_candidate(gross.manifest, gross.members, REGISTRY)
+    public = public_candidate(gross, lane="nifty50_gross_tri", registry=REGISTRY)
+    assert public.manifest["delivery_host"] == "github"
+    verify_nifty_tri_candidate(public.manifest, public.members, REGISTRY)
+
+    net = collect_candidate(
+        BlobStore(tmp_path / "net-cache"),
+        lane="nifty50_net_tri",
+        window=requested,
+        collector_commit="c" * 40,
+        registry=REGISTRY,
+        open_post_response=_nifty_tri_response(raw, []),
+    )
+    net_rows = rows_from_jsonl(net.members[NORMALIZED_MEMBER])
+    assert net.manifest["basis"] == "net_tr"
+    assert [row["values"]["close"] for row in net_rows] == ["33675.08", "33810.20"]
+
+    raw_path = next(path for path in gross.members if path.startswith("raw/nifty_indices/"))
+    tampered = dict(gross.members)
+    tampered[raw_path] = tampered[raw_path].replace(b"38800.65", b"38801.65")
+    with pytest.raises(CollectorError, match="NIFTY_TRI_PROJECTION_MISMATCH"):
+        verify_nifty_tri_candidate(gross.manifest, tampered, REGISTRY)
+
+
+def test_nifty_tri_parser_rejects_bad_scope_and_levels() -> None:
+    requested = DateRange(date(2026, 12, 3), date(2026, 12, 5))
+    with pytest.raises(CollectorError, match="NIFTY_TRI_INDEX_MISMATCH"):
+        parse_nifty_tri_form(
+            _nifty_tri_report(("NIFTY BANK", "03 Dec 2026", "38800.65", "33675.08", "1")),
+            requested=requested,
+        )
+    with pytest.raises(CollectorError, match="NIFTY_TRI_LEVEL_INVALID"):
+        parse_nifty_tri_form(
+            _nifty_tri_report(("NIFTY 50", "03 Dec 2026", "0", "33675.08", "1")),
+            requested=requested,
+        )
+
+
+def test_nifty_tri_window_is_capped_before_network_io(tmp_path: Path) -> None:
+    from market_data.package_e_run import collect_candidate
+
+    with pytest.raises(CollectorError, match="NIFTY_TRI_WINDOW"):
+        collect_candidate(
+            BlobStore(tmp_path / "cache"),
+            lane="nifty50_gross_tri",
+            window=DateRange(date(2026, 11, 1), date(2026, 12, 1)),
+            collector_commit="c" * 40,
+            registry=REGISTRY,
+            open_post_response=lambda *_args: pytest.fail(
+                "invalid range must fail before network I/O"
+            ),
         )
 
 

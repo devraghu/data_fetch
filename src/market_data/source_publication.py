@@ -150,6 +150,18 @@ SOURCE_LANES: dict[str, SourceLane] = {
         "nse_index_close_all_csv",
         acquisition_route="github",
     ),
+    "nifty50_gross_tri": _lane(
+        "index_tri",
+        "nifty_indices",
+        "nifty_indices_tri_form_json",
+        acquisition_route="github",
+    ),
+    "nifty50_net_tri": _lane(
+        "index_tri",
+        "nifty_indices",
+        "nifty_indices_tri_form_json",
+        acquisition_route="github",
+    ),
     "nsdl_fpi": _lane(
         "flows_fpi_monthly",
         "nsdl",
@@ -330,6 +342,8 @@ def default_source_window(lane: str, today: date | None = None) -> DateRange:
                 "bse_corporate_actions",
                 "nse_index_price",
                 "nse_index_volatility",
+                "nifty50_gross_tri",
+                "nifty50_net_tri",
             }
             else datetime.now(UTC).date()
         )

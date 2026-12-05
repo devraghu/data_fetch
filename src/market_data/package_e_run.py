@@ -44,6 +44,12 @@ from market_data.index_price_package import (
     default_nse_index_window,
     verify_nse_index_candidate,
 )
+from market_data.index_tri_package import (
+    NIFTY_TRI_SOURCE_REF,
+    collect_nifty_tri_candidate,
+    default_nifty_tri_window,
+    verify_nifty_tri_candidate,
+)
 from market_data.nse_equity_master_package import (
     NSE_EQUITY_MASTER_SOURCE_REF,
     collect_nse_equity_master_candidate,
@@ -185,6 +191,7 @@ SEED_BUILDERS = {
     "sgb_cashflow_seed": build_sgb_cashflow_seed_candidate,
 }
 _NATIVE_VERIFIERS: dict[str, Callable[[Document, dict[str, bytes], Document], None]] = {
+    NIFTY_TRI_SOURCE_REF: verify_nifty_tri_candidate,
     NSE_INDEX_PRICE_SOURCE_REF: verify_nse_index_candidate,
     NSE_CORPORATE_ACTIONS_SOURCE_REF: verify_corporate_actions_candidate,
     BSE_CORPORATE_ACTIONS_SOURCE_REF: verify_corporate_actions_candidate,
@@ -290,6 +297,8 @@ def default_collection_window(lane: str, today: date) -> DateRange:
         return default_corporate_actions_window(today)
     if lane in {"nse_index_price", "nse_index_volatility"}:
         return default_nse_index_window(today)
+    if lane in {"nifty50_gross_tri", "nifty50_net_tri"}:
+        return default_nifty_tri_window(today)
     if lane == "trendlyne_holdings":
         month_index = today.year * 12 + today.month - 1 - 11
         year, month = divmod(month_index, 12)
@@ -592,6 +601,8 @@ def collect_candidate(
                 "bse_corporate_actions",
                 "nse_index_price",
                 "nse_index_volatility",
+                "nifty50_gross_tri",
+                "nifty50_net_tri",
             }
             else datetime.now(UTC).date()
         )
@@ -646,6 +657,15 @@ def collect_candidate(
             collector_commit=collector_commit,
             registry=registry,
             open_response=open_response,
+        )
+    if lane in {"nifty50_gross_tri", "nifty50_net_tri"}:
+        return collect_nifty_tri_candidate(
+            store,
+            requested=window,
+            basis="gross_tr" if lane == "nifty50_gross_tri" else "net_tr",
+            collector_commit=collector_commit,
+            registry=registry,
+            open_post_response=open_post_response,
         )
     if lane == "amfi_aum":
         return collect_amfi_aum(
