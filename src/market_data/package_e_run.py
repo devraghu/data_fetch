@@ -160,6 +160,14 @@ from market_data.package_e_sgb import (
 from market_data.package_e_yahoo_fx import build_inr_candidate, collect_inr_candidate, inr_symbol
 from market_data.packages import encode, retain_members
 from market_data.repair import Calendar
+from market_data.sgb_master_package import (
+    RBI_SGB_MASTER_SOURCE_REF as RBI_SGB_MASTER_PROJECTION_SOURCE_REF,
+)
+from market_data.sgb_master_package import (
+    collect_rbi_sgb_master_candidate,
+    default_rbi_sgb_master_window,
+    verify_rbi_sgb_master_candidate,
+)
 from market_data.transport import (
     Downloader,
     FetchError,
@@ -191,6 +199,7 @@ SEED_BUILDERS = {
     "sgb_cashflow_seed": build_sgb_cashflow_seed_candidate,
 }
 _NATIVE_VERIFIERS: dict[str, Callable[[Document, dict[str, bytes], Document], None]] = {
+    RBI_SGB_MASTER_PROJECTION_SOURCE_REF: verify_rbi_sgb_master_candidate,
     NIFTY_TRI_SOURCE_REF: verify_nifty_tri_candidate,
     NSE_INDEX_PRICE_SOURCE_REF: verify_nse_index_candidate,
     NSE_CORPORATE_ACTIONS_SOURCE_REF: verify_corporate_actions_candidate,
@@ -299,6 +308,8 @@ def default_collection_window(lane: str, today: date) -> DateRange:
         return default_nse_index_window(today)
     if lane in {"nifty50_gross_tri", "nifty50_net_tri"}:
         return default_nifty_tri_window(today)
+    if lane == "rbi_sgb_master":
+        return default_rbi_sgb_master_window(today)
     if lane == "trendlyne_holdings":
         month_index = today.year * 12 + today.month - 1 - 11
         year, month = divmod(month_index, 12)
@@ -603,6 +614,7 @@ def collect_candidate(
                 "nse_index_volatility",
                 "nifty50_gross_tri",
                 "nifty50_net_tri",
+                "rbi_sgb_master",
             }
             else datetime.now(UTC).date()
         )
@@ -666,6 +678,14 @@ def collect_candidate(
             collector_commit=collector_commit,
             registry=registry,
             open_post_response=open_post_response,
+        )
+    if lane == "rbi_sgb_master":
+        return collect_rbi_sgb_master_candidate(
+            store,
+            requested=window,
+            collector_commit=collector_commit,
+            registry=registry,
+            open_response=open_response,
         )
     if lane == "amfi_aum":
         return collect_amfi_aum(

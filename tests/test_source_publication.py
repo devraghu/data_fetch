@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import subprocess
 from datetime import UTC, date, datetime, timedelta
+from hashlib import sha256
 from pathlib import Path
 
 import pytest
@@ -49,6 +50,13 @@ from market_data.nse_equity_master_package import (
 from market_data.package_e import NORMALIZED_MEMBER, rows_from_jsonl
 from market_data.package_e_run import collect_candidate
 from market_data.packages import encode
+from market_data.sgb_master_package import (
+    RBI_SGB_MASTER_BASELINE_START,
+    verify_rbi_sgb_master_candidate,
+)
+from market_data.sgb_master_package import (
+    RBI_SGB_MASTER_SOURCE_REF as RBI_SGB_MASTER_PROJECTION_SOURCE_REF,
+)
 from market_data.source_publication import (
     SOURCE_GRANTS,
     SOURCE_LANES,
@@ -291,8 +299,8 @@ def init_data_checkout(tmp_path: Path) -> Path:
 
 
 def test_source_lane_allowlist_and_grants_are_fixed() -> None:
-    assert len(SOURCE_LANES) == 41
-    assert len(SOURCE_GRANTS) == 34
+    assert len(SOURCE_LANES) == 42
+    assert len(SOURCE_GRANTS) == 35
     assert SOURCE_LANES["amfi_scheme_master"].task.acquisition_route == "github"
     assert SOURCE_LANES["amfi_aum"].task.acquisition_route == "github"
     assert SOURCE_LANES["amfi_benchmark_map"].task.acquisition_route == "github"
@@ -322,6 +330,14 @@ def test_source_lane_allowlist_and_grants_are_fixed() -> None:
             "acquisition_route": "github",
         }
         assert SOURCE_LANES[lane].source_refs == frozenset({NIFTY_TRI_SOURCE_REF})
+    assert SOURCE_LANES["rbi_sgb_master"].task.fields() == {
+        "dataset_id": "sgb_master",
+        "provider_id": "rbi",
+        "acquisition_route": "github",
+    }
+    assert SOURCE_LANES["rbi_sgb_master"].source_refs == frozenset(
+        {RBI_SGB_MASTER_PROJECTION_SOURCE_REF}
+    )
     assert REGISTRY["dataset_fields"]["corporate_actions"][1:4] == [
         "event",
         "corporate_action",
@@ -386,6 +402,18 @@ def test_nifty_tri_defaults_are_current_date_anchored_and_bounded() -> None:
 
     assert default_collection_window("nifty50_gross_tri", today) == window
     assert default_collection_window("nifty50_net_tri", today) == window
+
+
+def test_rbi_sgb_master_default_window_is_bounded_full_history() -> None:
+    from market_data.package_e_run import default_collection_window
+    from zoneinfo import ZoneInfo
+
+    today = date(2026, 12, 4)
+    window = DateRange(RBI_SGB_MASTER_BASELINE_START, today)
+    assert default_source_window("rbi_sgb_master", today) == window
+    assert default_collection_window("rbi_sgb_master", today) == window
+    assert window.start == date(2015, 1, 1)
+    assert datetime.now(ZoneInfo("Asia/Kolkata")).date() >= today
 
 
 def _nse_index_report(day: date, *names: str) -> bytes:
@@ -693,6 +721,124 @@ def test_nifty_tri_window_is_capped_before_network_io(tmp_path: Path) -> None:
             registry=REGISTRY,
             open_post_response=lambda *_args: pytest.fail(
                 "invalid range must fail before network I/O"
+            ),
+        )
+
+
+def _rbi_sgb_response_fixtures(fixtures: dict[str, bytes], calls: list[str]):
+    class FixtureResponse:
+        status = 200
+
+        def __init__(self, content: bytes):
+            self.content = content
+            self.remaining = content
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+        def getheader(self, name: str):
+            if name == "Content-Type":
+                return "text/html; charset=utf-8"
+            if name == "Content-Length":
+                return str(len(self.content))
+            return None
+
+        def read1(self, size: int):
+            chunk, self.remaining = self.remaining[:size], self.remaining[size:]
+            return chunk
+
+        def close(self):
+            return None
+
+    def open_fixture(url: str, _headers, _timeout):
+        calls.append(url)
+        return FixtureResponse(fixtures[url])
+
+    return open_fixture
+
+
+def test_rbi_sgb_master_publishes_sanitized_rbi_notification_projections(
+    tmp_path: Path,
+) -> None:
+    from market_data.package_e_run import collect_candidate
+    from zoneinfo import ZoneInfo
+
+    index_url = "https://www.rbi.org.in/scripts/bs_swarnabharat.aspx"
+    notification_url = "https://www.rbi.org.in/Scripts/NotificationUser.aspx?Id=1234"
+    index_raw = (
+        b"<html><body><table><tr><td>Sovereign Gold Bond Scheme</td></tr>"
+        b"<tr><td><a href='https://www.rbi.org.in/Scripts/NotificationUser.aspx?Id=1234'>"
+        b"Jan 01, 2024 Sovereign Gold Bond Scheme 2023-24 Series III</a></td></tr>"
+        b"</table></body></html>"
+    )
+    notification_raw = (
+        b"<html><body><table>"
+        b"<tr><th>S. No.</th><th>Tranche</th><th>Date of Subscription</th>"
+        b"<th>Date of Issuance</th></tr>"
+        b"<tr><td>1</td><td>2023-24 Series III</td><td>Dec 18-22, 2023</td>"
+        b"<td>December 28, 2023</td></tr>"
+        b"</table></body></html>"
+    )
+    fixtures = {index_url: index_raw, notification_url: notification_raw}
+    calls: list[str] = []
+    today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
+    candidate = collect_candidate(
+        BlobStore(tmp_path / "rbi-sgb-cache"),
+        lane="rbi_sgb_master",
+        window=DateRange(RBI_SGB_MASTER_BASELINE_START, today),
+        collector_commit="c" * 40,
+        registry=REGISTRY,
+        open_response=_rbi_sgb_response_fixtures(fixtures, calls),
+    )
+    assert calls == [index_url, notification_url]
+    assert candidate.manifest["source_ref"] == RBI_SGB_MASTER_PROJECTION_SOURCE_REF
+    assert candidate.manifest["dataset_id"] == "sgb_master"
+    assert all(member["content_type"] != "text/html" for member in candidate.manifest["members"])
+    rows = rows_from_jsonl(candidate.members[NORMALIZED_MEMBER])
+    assert len(rows) == 1
+    assert rows[0]["values"]["issue_date"] == "2023-12-28"
+    assert rows[0]["values"]["isin"] is None
+    assert rows[0]["values"]["coupon_percent"] is None
+    assert "subscription_period=Dec 18-22, 2023" in rows[0]["values"]["terms"]
+
+    index_projection = json.loads(candidate.members["raw/rbi_sgb_notification_index.json"])
+    assert index_projection["entries"][0]["document_id"] == "1234"
+    raw_path = "raw/rbi_sgb_notification_1234.json"
+    page_projection = json.loads(candidate.members[raw_path])
+    assert page_projection["source"]["source_sha256"] == sha256(notification_raw).hexdigest()
+
+    verify_rbi_sgb_master_candidate(candidate.manifest, candidate.members, REGISTRY)
+    public = public_candidate(candidate, lane="rbi_sgb_master", registry=REGISTRY)
+    assert public.manifest["delivery_host"] == "github"
+    verify_rbi_sgb_master_candidate(public.manifest, public.members, REGISTRY)
+
+    tampered = dict(candidate.members)
+    changed_projection = json.loads(tampered[raw_path])
+    changed_projection["tranches"][0]["label"] = "2023-24 Series IV"
+    tampered[raw_path] = json.dumps(
+        changed_projection, sort_keys=True, separators=(",", ":"), ensure_ascii=True
+    ).encode()
+    with pytest.raises(CollectorError, match="RBI_SGB_MASTER_PROJECTION_MISMATCH"):
+        verify_rbi_sgb_master_candidate(candidate.manifest, tampered, REGISTRY)
+
+
+def test_rbi_sgb_master_explicit_recovery_window_is_capped_before_io(
+    tmp_path: Path,
+) -> None:
+    from market_data.package_e_run import collect_candidate
+
+    with pytest.raises(CollectorError, match="RBI_SGB_MASTER_RECOVERY_WINDOW"):
+        collect_candidate(
+            BlobStore(tmp_path / "cache"),
+            lane="rbi_sgb_master",
+            window=DateRange(date(2026, 11, 1), date(2026, 12, 1)),
+            collector_commit="c" * 40,
+            registry=REGISTRY,
+            open_response=lambda *_args: pytest.fail(
+                "overlong recovery must fail before network I/O"
             ),
         )
 

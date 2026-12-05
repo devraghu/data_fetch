@@ -174,6 +174,12 @@ SOURCE_LANES: dict[str, SourceLane] = {
         "rbi_sgb_redemption_press_release_html",
         document_id_required=True,
     ),
+    "rbi_sgb_master": _lane(
+        "sgb_master",
+        "rbi",
+        "rbi_sgb_notification_projection_json",
+        acquisition_route="github",
+    ),
     "rbi_policy_notice": _lane(
         "policy_rates",
         "rbi",
@@ -344,6 +350,7 @@ def default_source_window(lane: str, today: date | None = None) -> DateRange:
                 "nse_index_volatility",
                 "nifty50_gross_tri",
                 "nifty50_net_tri",
+                "rbi_sgb_master",
             }
             else datetime.now(UTC).date()
         )
