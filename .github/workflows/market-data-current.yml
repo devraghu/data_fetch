@@ -20,16 +20,7 @@ jobs:
     if: >-
       github.repository == 'devraghu/data_fetch' &&
       github.ref == 'refs/heads/main' &&
-      (
-        github.event_name == 'workflow_dispatch' ||
-        (
-          github.event_name == 'schedule' &&
-          (
-            (github.event.schedule == '15 14 * * 1-5' && matrix.cadence == 'daily') ||
-            (github.event.schedule == '30 14 15 * *' && matrix.cadence == 'periodic')
-          )
-        )
-      )
+      (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
@@ -82,12 +73,29 @@ jobs:
           - { lane: mospi_cpi, cadence: periodic }
           - { lane: oecd_cpi, cadence: periodic }
     steps:
+      - name: Select lane cadence
+        id: cadence
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_SCHEDULE: ${{ github.event.schedule || '' }}
+          LANE_CADENCE: ${{ matrix.cadence }}
+        run: |
+          if [[ "$EVENT_NAME" != schedule ]] ||
+             [[ "$EVENT_SCHEDULE" == '15 14 * * 1-5' && "$LANE_CADENCE" == daily ]] ||
+             [[ "$EVENT_SCHEDULE" == '30 14 15 * *' && "$LANE_CADENCE" == periodic ]]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Check out collector
+        if: steps.cadence.outputs.run == 'true'
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           path: collector
 
       - name: Check out snapshot branch
+        if: steps.cadence.outputs.run == 'true'
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: data
@@ -96,6 +104,7 @@ jobs:
           persist-credentials: true
 
       - name: Set up Python
+        if: steps.cadence.outputs.run == 'true'
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065b # v5
         with:
           python-version: "3.12"
@@ -103,6 +112,7 @@ jobs:
           cache-dependency-path: collector/pyproject.toml
 
       - name: Install collector
+        if: steps.cadence.outputs.run == 'true'
         working-directory: collector
         env:
           PIP_DISABLE_PIP_VERSION_CHECK: "1"
@@ -110,6 +120,7 @@ jobs:
         run: python -m pip install .
 
       - name: Collect, validate, publish, and read back
+        if: steps.cadence.outputs.run == 'true'
         working-directory: collector
         env:
           PYTHONDONTWRITEBYTECODE: "1"
