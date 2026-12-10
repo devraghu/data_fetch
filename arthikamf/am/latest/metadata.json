@@ -1,6 +1,6 @@
 {
-  "fetched_at_utc": "2026-12-09T00:20:18+00:00",
-  "report_date": "08-Dec-2026",
+  "fetched_at_utc": "2026-12-10T01:35:59+00:00",
+  "report_date": "09-Dec-2026",
   "runner": "github-actions",
   "sources": {
     "navall": {
@@ -8,9 +8,9 @@
       "final_url": "https://portal.amfiindia.com/spages/NAVAll.txt",
       "status_code": 200,
       "content_type": "text/plain",
-      "bytes": 1535917,
+      "bytes": 1536030,
       "saved_path": "arthikamf/am/latest/raw/NAVAll.txt",
-      "sha256": "30ada48c27a4ee3c6f0a020cee1cd8f62b419247a57a6f5ebab32b3d0e85c5bb",
+      "sha256": "833ab6742fb2e0083c89b319dc91f16451b38caeabfdac2f07f3dd3a42c272a8",
       "error": null
     },
     "aum_average_aum": {
@@ -120,7 +120,7 @@
       "content_type": "application/json",
       "bytes": 2611,
       "saved_path": "arthikamf/am/latest/fund_performance/filters.json",
-      "sha256": "925b2349b0a15eb65c83457c6d49f2aedbdfa30e692bb7d79b73a877d44ec598",
+      "sha256": "c20d42f147e4ddabdd3d316369fe95898ae199a1c0c62365abb3448f2bff8be5",
       "error": null
     },
     "fund_performance_is_holiday": {
