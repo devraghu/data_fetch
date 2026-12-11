@@ -78,6 +78,7 @@ from market_data.package_e import (
     verify_nse_participant_oi_package,
 )
 from market_data.package_e_institutional import FII_DII_URL, build_groww_cash_candidate
+from market_data.package_e_bullion import read_ibja_daily_text
 from market_data.package_e_sgb import parse_rbi_sgb_notification
 from market_data.package_e_run import build_retained_candidate, collect_candidate
 from market_data.packages import encode
@@ -2515,6 +2516,28 @@ def test_rbi_sgb_notification_rejects_ambiguous_prose_labels() -> None:
 
     with pytest.raises(PackageEError, match="RBI_SGB_NOTIFICATION_EMPTY"):
         parse_rbi_sgb_notification(raw)
+
+
+def test_ibja_layout_parser_handles_repositioned_columns_and_missing_markers() -> None:
+    extracted_text = b"""\
+Opening & Closing Rates for Gold and Silver
+(All rates in INR)
+Gold 999 Gold 999 Gold 995 Gold 995 Gold 916 Gold 916 Gold 750 Gold 750 Gold 585 Gold 585 Silver 999 Silver 999
+(AM Price) (PM Price) (AM Price) (PM Price) (AM Price) (PM Price) (AM Price) (PM Price) (AM Price) (PM Price) (AM Price) (PM Price)
+10 Gms 10 Gms 10 Gms 10 Gms 10 Gms 10 Gms 10 Gms 10 Gms 10 Gms 10 Gms 1 Kg 1 Kg
+11-Dec-26    125145     127241      124644    126732      114633    116553      93859      95431    73210     74436     148788       152967
+10-Dec-26    129224     -           128707    -           118369    118308      96918      96868    75596     75557     156600       157405
+"""
+
+    report = read_ibja_daily_text(
+        extracted_text,
+        pdf_evidence=b"%PDF-test",
+        start=date(2026, 12, 10),
+        end=date(2026, 12, 11),
+    )
+
+    assert len(report.rows) == 22
+    assert len(report.missing_cells) == 2
 
 
 def test_collector_commit_requires_a_clean_checkout(

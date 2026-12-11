@@ -388,8 +388,6 @@ def _ibja_layout_csv(extracted_text: bytes, *, start: date, end: date) -> bytes:
     if not dated:
         raise BullionError("BULLION_IBJA_ROWS")
 
-    anchors = _IBJA_TEXT_COLUMN_STARTS
-
     output = io.StringIO(newline="")
     writer = csv.writer(output, lineterminator="\n")
     writer.writerow(_IBJA_COLUMNS)
@@ -408,16 +406,31 @@ def _ibja_layout_csv(extracted_text: bytes, *, start: date, end: date) -> bytes:
             else:
                 raise BullionError("BULLION_IBJA_LAYOUT_ROW")
         else:
-            values = [""] * 12
-            used: set[int] = set()
-            for token, position in tokens:
-                if not token.isdigit():
-                    raise BullionError("BULLION_IBJA_LAYOUT_ROW")
-                slot = min(range(12), key=lambda i: abs(position - anchors[i]))
-                if abs(position - anchors[slot]) > 2 or slot in used:
-                    raise BullionError("BULLION_IBJA_LAYOUT_COLUMNS")
-                used.add(slot)
-                values[slot] = token
+            if len(tokens) > 12:
+                raise BullionError("BULLION_IBJA_LAYOUT_COLUMNS")
+            if len(tokens) == 12:
+                values = []
+                for token, _position in tokens:
+                    if token == "-":
+                        values.append("")
+                    elif token.isdigit():
+                        values.append(token)
+                    else:
+                        raise BullionError("BULLION_IBJA_LAYOUT_ROW")
+            else:
+                values = [""] * 12
+                used: set[int] = set()
+                for token, position in tokens:
+                    if token != "-" and not token.isdigit():
+                        raise BullionError("BULLION_IBJA_LAYOUT_ROW")
+                    slot = min(
+                        range(12),
+                        key=lambda i: abs(position - _IBJA_TEXT_COLUMN_STARTS[i]),
+                    )
+                    if abs(position - _IBJA_TEXT_COLUMN_STARTS[slot]) > 2 or slot in used:
+                        raise BullionError("BULLION_IBJA_LAYOUT_COLUMNS")
+                    used.add(slot)
+                    values[slot] = "" if token == "-" else token
         if status == "holiday":
             writer.writerow((day.isoformat(), "", "", "", "", "", status))
             continue
