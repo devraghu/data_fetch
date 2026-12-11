@@ -71,9 +71,10 @@ or publication:
   document ids. A single notification (Id=12569, 2023-12-11, SHA-256
   ``d95b3364cd6c185844405c863436cbfac6b6d6851090533b5c0caa24a482163d``)
   is retained privately; :func:`parse_rbi_sgb_notification` extracts only
-  explicitly listed tranche labels and issue dates. Its linked terms PDF
-  and the outstanding-bonds workbook timed out; coupon, ISIN, price, maturity
-  and cash-flow schedule remain unavailable.
+  explicit tranche labels, subscription periods and issue dates from RBI
+  notification tables or an unambiguous prose declaration. Its linked terms
+  PDF and the outstanding-bonds workbook timed out; coupon, ISIN, price,
+  maturity and cash-flow schedule remain unavailable.
 * :func:`parse_rbi_sgb_press_release` (ING1.32) — one RBI redemption
   press release, evidenced by the authorized 2026-11-22 capture of
   ``BS_PressReleaseDisplay.aspx?prid=63964`` (112,934 bytes, SHA-256
@@ -1721,10 +1722,23 @@ def rbi_sgb_notification_evidence(
 
 
 _RBI_ISSUE_DATE = re.compile(r"([A-Z][a-z]+) ([0-9]{1,2}), ([0-9]{4})(?:, [A-Z][a-z]+)?")
+_RBI_PROSE_LABEL = re.compile(
+    r"\bSovereign Gold Bonds,\s*(20[0-9]{2}(?:\s*[-–/]\s*[0-9]{2,4})?)\b",
+    re.I,
+)
+_RBI_PROSE_SUBSCRIPTION = re.compile(
+    r"\bwith effect from\s+([A-Z][a-z]+ [0-9]{1,2}, 20[0-9]{2})"
+    r"\s+to\s+([A-Z][a-z]+ [0-9]{1,2}, 20[0-9]{2})\b",
+    re.I,
+)
+_RBI_PROSE_ISSUE_DATE = re.compile(
+    r"\bDate of issuance shall be\s+([A-Z][a-z]+ [0-9]{1,2}, 20[0-9]{2})\b",
+    re.I,
+)
 
 
 def parse_rbi_sgb_notification(raw: bytes) -> tuple[RbiSgbIssueTranche, ...]:
-    """Read only the tranche labels and issuance dates in RBI notification tables.
+    """Read only explicit tranche labels, subscription periods and issue dates.
 
     Coupon, price, ISIN, maturity and redemption dates are deliberately not
     inferred from the scheme name or from the linked-but-separate terms PDF.
@@ -1771,8 +1785,35 @@ def parse_rbi_sgb_notification(raw: bytes) -> tuple[RbiSgbIssueTranche, ...]:
             tranche = RbiSgbIssueTranche(label, issue_date, cells[2])
             tranches[(label, issue_date)] = tranche
     if not tranches:
+        text = " ".join(soup.get_text(" ").split())
+        labels = set(_RBI_PROSE_LABEL.findall(text))
+        periods = set(_RBI_PROSE_SUBSCRIPTION.findall(text))
+        issue_dates = set(_RBI_PROSE_ISSUE_DATE.findall(text))
+        label = max(labels, key=len) if labels else ""
+        label_is_unambiguous = bool(label) and all(
+            label.startswith(variant) for variant in labels
+        )
+        if label_is_unambiguous and len(periods) == len(issue_dates) == 1:
+            (start_text, end_text), = periods
+            (issue_date_text,) = issue_dates
+            try:
+                start = datetime.strptime(start_text, "%B %d, %Y").date()
+                end = datetime.strptime(end_text, "%B %d, %Y").date()
+                issue_date = datetime.strptime(issue_date_text, "%B %d, %Y").date()
+            except ValueError:
+                raise PackageEError(
+                    "RBI_SGB_NOTIFICATION_DATE: explicit prose dates are calendar dates"
+                ) from None
+            if start > end:
+                raise PackageEError(
+                    "RBI_SGB_NOTIFICATION_PERIOD: explicit subscription period is ordered"
+                )
+            label = f"Sovereign Gold Bonds, {label}"
+            period = f"{start_text} to {end_text}"
+            tranches[(label, issue_date)] = RbiSgbIssueTranche(label, issue_date, period)
+    if not tranches:
         raise PackageEError(
-            "RBI_SGB_NOTIFICATION_EMPTY: no supported tranche issuance table was found"
+            "RBI_SGB_NOTIFICATION_EMPTY: no supported tranche issuance data was found"
         )
     if len(tranches) > 64:
         raise PackageEError("RBI_SGB_NOTIFICATION_LIMIT: too many issue rows")

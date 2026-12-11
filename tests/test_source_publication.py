@@ -71,11 +71,13 @@ from market_data.mf_scheme_identity_package import (
 from market_data.package_e import (
     NORMALIZED_MEMBER,
     NSE_OI_HEADER,
+    PackageEError,
     build_nse_participant_oi_package,
     rows_from_jsonl,
     verify_nse_participant_oi_package,
 )
 from market_data.package_e_institutional import FII_DII_URL, build_groww_cash_candidate
+from market_data.package_e_sgb import parse_rbi_sgb_notification
 from market_data.package_e_run import build_retained_candidate, collect_candidate
 from market_data.packages import encode
 from market_data.sgb_cashflow_package import (
@@ -2399,6 +2401,42 @@ def test_amfi_aum_candidate_preserves_quarterly_components(financial_year: str) 
         public_candidate(candidate, lane="amfi_aum", registry=REGISTRY).manifest["classification"]
         == "public_eligible"
     )
+
+
+def test_rbi_sgb_notification_parses_only_explicit_prose_issue_facts() -> None:
+    raw = (
+        b"<html><body>"
+        b"<h1>Sovereign Gold Bonds, 2015-16</h1>"
+        b"<p>to issue Sovereign Gold Bonds, 2015 (the Bonds) with effect from "
+        b"November 05, 2015 "
+        b"to November 20, 2015.</p>"
+        b"<p>3. Date of Issue: Date of issuance shall be November 26, 2015.</p>"
+        b"</body></html>"
+    )
+
+    tranches = parse_rbi_sgb_notification(raw)
+
+    assert [(item.label, item.issue_date, item.subscription_period) for item in tranches] == [
+        (
+            "Sovereign Gold Bonds, 2015-16",
+            date(2015, 11, 26),
+            "November 05, 2015 to November 20, 2015",
+        )
+    ]
+
+
+def test_rbi_sgb_notification_rejects_ambiguous_prose_labels() -> None:
+    raw = (
+        b"<html><body>"
+        b"<p>Sovereign Gold Bonds, 2015-16</p>"
+        b"<p>Sovereign Gold Bonds, 2017-18</p>"
+        b"<p>with effect from November 05, 2015 to November 20, 2015</p>"
+        b"<p>Date of issuance shall be November 26, 2015</p>"
+        b"</body></html>"
+    )
+
+    with pytest.raises(PackageEError, match="RBI_SGB_NOTIFICATION_EMPTY"):
+        parse_rbi_sgb_notification(raw)
 
 
 def test_collector_commit_requires_a_clean_checkout(
