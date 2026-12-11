@@ -673,7 +673,7 @@ def test_nsdl_fpi_and_fred_cpi_have_automated_current_windows() -> None:
     )
 
 
-def test_nsdl_candidate_accepts_partial_current_calendar_year() -> None:
+def test_nsdl_candidate_accepts_partial_current_month_in_calendar_year() -> None:
     raw = b"""<html><body>
 <table><tr><td>FPI Net Investment Details (Calendar Year)</td><td>
 Year: <select name="listYear"><option selected="selected">2026</option></select>
@@ -697,7 +697,7 @@ Year: <select name="listYear"><option selected="selected">2026</option></select>
 <td>17</td><td>8</td><td>3</td><td>1</td><td>3</td><td>4</td><td>1666</td></tr>
 <tr><td colspan="11">** up to 20 Mar 2026</td></tr>
 </table></body></html>"""
-    window = DateRange(date(2026, 1, 1), date(2026, 12, 31))
+    window = DateRange(date(2026, 1, 1), date(2026, 3, 20))
     candidate = build_retained_candidate(
         raw,
         lane="nsdl_fpi",
@@ -2552,6 +2552,54 @@ def test_participant_oi_one_contract_drift_has_one_warning_group_and_larger_drif
         )
 
 
+def test_participant_oi_aggregate_one_contract_drift_is_warning_but_larger_fails() -> None:
+    day = date(2026, 11, 19)
+    participant_counts = ["0"] * (len(NSE_OI_HEADER) - 1)
+    aggregate_counts = participant_counts.copy()
+    aggregate_counts[0] = "1"
+    aggregate_counts[-2] = "1"
+
+    def report(aggregate_values: list[str]) -> bytes:
+        output = io.StringIO(newline="")
+        writer = csv.writer(output, lineterminator="\n")
+        writer.writerow(NSE_OI_HEADER)
+        writer.writerow(["FII", *participant_counts])
+        writer.writerow(["Total", *aggregate_values])
+        return (
+            b"Participant wise Open Interest (no. of contracts) in Equity Derivatives as on Nov 19\n"
+            b' 2026""\n'
+            + output.getvalue().encode()
+        )
+
+    fetched = datetime(2026, 11, 20, tzinfo=UTC)
+    candidate = build_nse_participant_oi_package(
+        report(aggregate_counts),
+        day=day,
+        fetched_at=fetched,
+        created_at=fetched,
+        collector_commit="b" * 40,
+        registry=REGISTRY,
+    )
+    assert len(candidate.manifest["errors"]) == 1
+    assert candidate.manifest["errors"][0]["code"] == "PACKAGE_E_OI_TOTAL_DRIFT"
+    rows = rows_from_jsonl(candidate.members[NORMALIZED_MEMBER])
+    assert rows and all(row["quality"] == "warning" for row in rows)
+    verify_nse_participant_oi_package(candidate.manifest, candidate.members, REGISTRY)
+
+    invalid_aggregate = aggregate_counts.copy()
+    invalid_aggregate[0] = "2"
+    invalid_aggregate[-2] = "2"
+    with pytest.raises(ValueError, match="NSE_OI_AGGREGATE"):
+        build_nse_participant_oi_package(
+            report(invalid_aggregate),
+            day=day,
+            fetched_at=fetched,
+            created_at=fetched,
+            collector_commit="b" * 40,
+            registry=REGISTRY,
+        )
+
+
 def test_rbi_handbook_window_with_only_no_change_cells_is_unchanged():
     from market_data.package_e_rbi_macro import RbiHandbookNoChanges
 
@@ -2612,6 +2660,122 @@ def test_cli_maps_rbi_handbook_no_changes_to_unchanged(
         "collect",
         "NO_SOURCE_CHANGES",
     )
+
+
+def test_rbi_handbook_no_change_survives_collection_wrapper(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from market_data.package_e_rbi_macro import RbiHandbookNoChanges
+    from market_data.package_e_run import _collect_macro
+
+    class FixtureResponse:
+        status = 200
+
+        def __init__(self) -> None:
+            self.content = b"<html>unchanged source fixture</html>"
+            self.remaining = self.content
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+        def getheader(self, name: str):
+            if name == "Content-Type":
+                return "text/html; charset=utf-8"
+            if name == "Content-Length":
+                return str(len(self.content))
+            return None
+
+        def read1(self, size: int) -> bytes:
+            chunk, self.remaining = self.remaining[:size], self.remaining[size:]
+            return chunk
+
+        def close(self) -> None:
+            return None
+
+    def no_changes(*_args, **_kwargs):
+        raise RbiHandbookNoChanges
+
+    monkeypatch.setattr("market_data.package_e_run.build_retained_candidate", no_changes)
+    with pytest.raises(RbiHandbookNoChanges, match="RBI_HANDBOOK_NO_CHANGES"):
+        _collect_macro(
+            BlobStore(tmp_path / "cache"),
+            "rbi_handbook_policy",
+            DateRange(date(2026, 11, 1), date(2026, 11, 30)),
+            "b" * 40,
+            REGISTRY,
+            lambda *_args, **_kwargs: FixtureResponse(),
+        )
+
+
+def test_fred_cpi_collection_accepts_latest_complete_calendar_month(
+    tmp_path: Path,
+) -> None:
+    from calendar import monthrange
+
+    from market_data.package_e_run import collect_candidate
+
+    today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
+    end = today.replace(day=1) - timedelta(days=1)
+    start = end.replace(day=1)
+    current_month_end = date(today.year, today.month, monthrange(today.year, today.month)[1])
+
+    class FixtureResponse:
+        status = 200
+
+        def __init__(self) -> None:
+            self.content = (
+                "observation_date,INDCPIALLMINMEI\n"
+                f"{start.isoformat()},278.1\n"
+            ).encode()
+            self.remaining = self.content
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+        def getheader(self, name: str):
+            if name == "Content-Type":
+                return "text/csv; charset=utf-8"
+            if name == "Content-Length":
+                return str(len(self.content))
+            return None
+
+        def read1(self, size: int) -> bytes:
+            chunk, self.remaining = self.remaining[:size], self.remaining[size:]
+            return chunk
+
+        def close(self) -> None:
+            return None
+
+    candidate = collect_candidate(
+        BlobStore(tmp_path / "fred-cache"),
+        lane="fred_cpi",
+        window=DateRange(start, end),
+        collector_commit="b" * 40,
+        registry=REGISTRY,
+        open_response=lambda *_args, **_kwargs: FixtureResponse(),
+    )
+    assert candidate.manifest["partitions"][0]["expected_range"] == {
+        "start": start.isoformat(),
+        "end": end.isoformat(),
+    }
+    with pytest.raises(ValueError, match="CPI_WINDOW"):
+        collect_candidate(
+            BlobStore(tmp_path / "fred-future-cache"),
+            lane="fred_cpi",
+            window=DateRange(today.replace(day=1), current_month_end),
+            collector_commit="b" * 40,
+            registry=REGISTRY,
+            open_response=lambda *_args, **_kwargs: pytest.fail(
+                "the incomplete current month must fail before transport"
+            ),
+        )
 
 
 def test_cli_preserves_stable_collection_error_code(

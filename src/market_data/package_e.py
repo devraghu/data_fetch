@@ -978,16 +978,23 @@ def _oi_participants(
 def _require_oi_aggregate(
     participants: Mapping[str, Mapping[str, tuple[int, int]]],
     aggregate: Mapping[str, tuple[int, int]],
-) -> None:
+) -> bool:
+    warning = False
     for category, _, _ in NSE_OI_CATEGORY_COLUMNS:
         summed = (
             sum(participants[name][category][0] for name in participants),
             sum(participants[name][category][1] for name in participants),
         )
-        if summed != aggregate[category]:
+        drift = (
+            abs(summed[0] - aggregate[category][0]),
+            abs(summed[1] - aggregate[category][1]),
+        )
+        if any(value > 1 for value in drift):
             raise PackageEError(
                 "NSE_OI_AGGREGATE: the aggregate Total row must equal the participant sums"
             )
+        warning = warning or any(drift)
+    return warning
 
 
 def parse_nse_participant_oi(raw: bytes, *, expected_day: date) -> NseParticipantOiReport:
@@ -1000,8 +1007,9 @@ def parse_nse_participant_oi(raw: bytes, *, expected_day: date) -> NseParticipan
     title) — and header names match ``NSE_OI_HEADER`` exactly after
     whitespace stripping. Contract counts are plain non-negative integers;
     the six standard category columns sum to the total columns on every
-    row; an optional aggregate ``Total`` row equals the participant column
-    sums. Participants are casefolded ids; the report title date must
+    row; an optional aggregate ``Total`` row may differ from participant
+    sums by at most one contract per long/short value, which is retained
+    with warning quality. Participants are casefolded ids; the report title date must
     equal the caller's ``expected_day`` (the dated report's own day). Any
     other layout is rejected, never reinterpreted; empty padding fields in
     a title record carry no title content.
@@ -1023,7 +1031,7 @@ def parse_nse_participant_oi(raw: bytes, *, expected_day: date) -> NseParticipan
     if not participants:
         raise PackageEError("NSE_OI_EMPTY: the report has no participant rows")
     if aggregate is not None:
-        _require_oi_aggregate(participants, aggregate)
+        aggregate_warning = _require_oi_aggregate(participants, aggregate) or aggregate_warning
     observations = tuple(
         ParticipantOiObservation(
             participant=label,

@@ -105,7 +105,7 @@ import re
 from calendar import monthrange
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from hashlib import sha256
 from typing import Any
@@ -117,7 +117,8 @@ RAW_BYTES_LIMIT = 2 * 1024**2
 FRED_CPI_RESPONSE_LIMIT = 64 * 1024
 FRED_CPI_MAX_MONTHS = 900
 FRED_CPI_HISTORY_START = date(1957, 1, 1)
-FRED_CPI_HISTORY_END = date(2025, 3, 31)
+# Compatibility snapshot for callers; collection validates its upper bound at run time.
+FRED_CPI_HISTORY_END = datetime.now(UTC).date().replace(day=1) - timedelta(days=1)
 WIRE_DECIMAL = re.compile(r"-?(?:0|[1-9][0-9]{0,37})(?:\.[0-9]{1,38})?")
 IN10Y_TASK = TaskKey("rates_10y", "investing", "local_direct")
 IN10Y_RAW_MEMBER = "raw/in10y_historical.json"

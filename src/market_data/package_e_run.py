@@ -107,7 +107,6 @@ from market_data.package_e_institutional import (
 )
 from market_data.package_e_macro import (
     CPI_SOURCE_REF,
-    FRED_CPI_HISTORY_END,
     FRED_CPI_HISTORY_START,
     FRED_CPI_MAX_MONTHS,
     IN10Y_SOURCE_REF,
@@ -133,6 +132,7 @@ from market_data.package_e_rbi_macro import (
     FX_SOURCE,
     HANDBOOK_MEMBER,
     HANDBOOK_SOURCE,
+    RbiHandbookNoChanges,
     build_handbook_candidate,
     build_reference_fx_candidate,
     collect_policy_index,
@@ -1360,9 +1360,18 @@ def _build_document(
         actual_start = date.fromisoformat(expected["start"])
         actual_end = date.fromisoformat(expected["end"])
         if lane == "nsdl_fpi":
+            partial_month_end = (
+                actual_end
+                == date(
+                    window.end.year,
+                    window.end.month,
+                    monthrange(window.end.year, window.end.month)[1],
+                )
+                and actual_end > window.end
+            )
             if (
                 actual_start != window.start
-                or actual_end > window.end
+                or (actual_end > window.end and not partial_month_end)
                 or window.start.year != window.end.year
             ):
                 raise ValueError("PACKAGE_E_DOCUMENT_WINDOW")
@@ -1539,11 +1548,14 @@ def _collect_macro(
     transfer = lane
     if lane == "fred_cpi":
         months = (window.end.year - window.start.year) * 12 + window.end.month - window.start.month
+        latest_complete_month = (
+            datetime.now(ZoneInfo("Asia/Kolkata")).date().replace(day=1) - timedelta(days=1)
+        )
         if (
             months < 0
             or months >= FRED_CPI_MAX_MONTHS
             or window.start < FRED_CPI_HISTORY_START
-            or window.end > FRED_CPI_HISTORY_END
+            or window.end > latest_complete_month
             or window.start.day != 1
             or window.end.day != monthrange(window.end.year, window.end.month)[1]
         ):
@@ -1594,5 +1606,7 @@ def _collect_macro(
             registry=registry,
             fetched_at=receipt.fetched_at,
         )
+    except RbiHandbookNoChanges:
+        raise
     except ValueError as error:
         raise RetainedSourceError(error, receipt.blob.sha256) from None
