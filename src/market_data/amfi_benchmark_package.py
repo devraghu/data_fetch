@@ -45,6 +45,22 @@ _BENCHMARK_PAGE_ROUTES = {
     "hybridSchemes": "amfi_benchmark_hybrid",
     "solutionOriented": "amfi_benchmark_solution",
 }
+_BENCHMARK_TAB_NAMES = {
+    "debtSchemes": "Debt Schemes",
+    "equitySchemes": "Equity - Schemes",
+    "equitySectoral": "Equity - Sectorial",
+    "equityThematic": "Equity - Thematic",
+    "hybridSchemes": "Hybrid Schemes",
+    "solutionOriented": "Solution Oriented",
+}
+_BENCHMARK_TAB_QUERIES = {
+    "debtSchemes": "debt-schemes",
+    "equitySchemes": "equity-schemes",
+    "equitySectoral": "equity-sectorial",
+    "equityThematic": "equity-thematic",
+    "hybridSchemes": "hybrid-schemes",
+    "solutionOriented": "solution-oriented",
+}
 _MAX_SCHEME_DATA_BYTES = 32 * 1024**2
 _MAX_BENCHMARK_PAGE_BYTES = 8 * 1024**2
 _MAX_SCHEME_ROWS = 100_000
@@ -55,10 +71,14 @@ _SHA256 = re.compile(r"[0-9a-f]{64}")
 _HEADER = re.compile(r"[^a-z0-9]+")
 _FLIGHT_FRAME = re.compile(r'self\.__next_f\.push\(\[\s*[0-9]+\s*,\s*("(?:\\.|[^"\\])*")\s*\]\s*\)')
 _CATEGORY_ALIASES = {
+    "debt": "debtschemes",
     "debtscheme": "debtschemes",
+    "equity": "equityschemes",
     "equityscheme": "equityschemes",
+    "hybrid": "hybridschemes",
     "hybridscheme": "hybridschemes",
     "otherscheme": "otherschemes",
+    "solutionoriented": "solutionorientedschemes",
     "solutionorientedscheme": "solutionorientedschemes",
 }
 _IST = ZoneInfo("Asia/Kolkata")
@@ -214,7 +234,7 @@ def _walk_benchmark_items(value: object) -> Iterator[dict[str, object]]:
             yield from _walk_benchmark_items(child)
 
 
-def _nextjs_categories(html: str) -> list[dict[str, object]]:
+def _nextjs_categories(html: str, *, tab: str) -> list[dict[str, object]]:
     categories: dict[tuple[str, str], set[tuple[str, str]]] = defaultdict(set)
     decoder = json.JSONDecoder()
     for match in _FLIGHT_FRAME.finditer(html):
@@ -222,6 +242,59 @@ def _nextjs_categories(html: str) -> list[dict[str, object]]:
             frame = json.loads(match.group(1))
         except (json.JSONDecodeError, TypeError):
             continue
+        tabs_marker = re.search(r'["\']?tabsData["\']?\s*:', frame)
+        if tabs_marker is not None:
+            tabs_start = frame.find("{", tabs_marker.end())
+            tabs_match = re.search(r'["\']?tabs["\']?\s*:', frame[: tabs_marker.start()])
+            if tabs_start < 0 or tabs_match is None:
+                raise CollectorError("AMFI_BENCHMARK_PAGE_TABS_INVALID")
+            tabs_start = frame.find("[", tabs_match.end())
+            if tabs_start < 0:
+                raise CollectorError("AMFI_BENCHMARK_PAGE_TABS_INVALID")
+            try:
+                tabs, _ = decoder.raw_decode(frame[tabs_start:])
+                tabs_data, _ = decoder.raw_decode(frame[frame.find("{", tabs_marker.end()) :])
+            except json.JSONDecodeError:
+                raise CollectorError("AMFI_BENCHMARK_PAGE_TABS_INVALID") from None
+            if type(tabs) is not list or type(tabs_data) is not dict:
+                raise CollectorError("AMFI_BENCHMARK_PAGE_TABS_INVALID")
+            expected_name = _BENCHMARK_TAB_NAMES[tab]
+            selected = [
+                item
+                for item in tabs
+                if type(item) is dict and item.get("tabName") == expected_name
+            ]
+            if len(selected) != 1:
+                raise CollectorError("AMFI_BENCHMARK_PAGE_TAB_UNAVAILABLE")
+            tab_id = selected[0].get("tabId")
+            if type(tab_id) is not int or tab_id < 1:
+                raise CollectorError("AMFI_BENCHMARK_PAGE_TAB_UNAVAILABLE")
+            items = tabs_data.get(str(tab_id))
+            if type(items) is not list or not 1 <= len(items) <= _MAX_PAGE_CATEGORIES:
+                raise CollectorError("AMFI_BENCHMARK_PAGE_TAB_UNAVAILABLE")
+            for item in items:
+                if (
+                    type(item) is not dict
+                    or type(item.get("Category")) is not str
+                    or type(item.get("FundCategory")) is not str
+                    or any(
+                        item.get(key) is not None and type(item.get(key)) is not str
+                        for key in ("NSEIndexName", "BSEIndex", "CRISILIndexName")
+                    )
+                ):
+                    raise CollectorError("AMFI_BENCHMARK_PAGE_ITEM_INVALID")
+                category = _clean(item.get("Category"))
+                subcategory = _clean(item.get("FundCategory"))
+                if not category:
+                    raise CollectorError("AMFI_BENCHMARK_PAGE_CATEGORY_MISSING")
+                benchmarks = set()
+                for key in ("NSEIndexName", "BSEIndex", "CRISILIndexName"):
+                    name = _clean(item.get(key))
+                    if name:
+                        benchmarks.add((name, key))
+                categories[(category, subcategory)].update(benchmarks)
+            return _ordered_categories(categories)
+
         marker = re.search(r'["\']?allBenchmarkData["\']?\s*:', frame)
         if marker is None:
             continue
@@ -323,7 +396,7 @@ def benchmark_page_projection(raw: bytes, *, tab: str) -> bytes:
 
     categories = _table_categories(html)
     if not any(item["benchmarks"] for item in categories):
-        categories = _nextjs_categories(html)
+        categories = _nextjs_categories(html, tab=tab)
     if not categories:
         raise CollectorError("AMFI_BENCHMARK_PAGE_SCHEMA_UNRECOGNIZED")
     projection = {
@@ -561,7 +634,7 @@ def collect_amfi_benchmark_map(
     fetched_at = scheme_receipt.fetched_at
     for tab in AMFI_BENCHMARK_PAGE_TABS:
         route = _BENCHMARK_PAGE_ROUTES[tab]
-        url = f"{_BENCHMARK_PAGE_URL}?tab={tab}"
+        url = f"{_BENCHMARK_PAGE_URL}?tab={_BENCHMARK_TAB_QUERIES[tab]}"
 
         def validate_page(path: Path, *, selected_tab: str = tab) -> None:
             benchmark_page_projection(path.read_bytes(), tab=selected_tab)

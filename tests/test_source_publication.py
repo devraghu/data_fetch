@@ -13,6 +13,7 @@ from market_data.amfi_benchmark_package import (
     AMFI_BENCHMARK_PAGE_TABS,
     AMFI_BENCHMARK_PROVENANCE_MEMBER,
     AMFI_SCHEME_DATA_MEMBER,
+    _BENCHMARK_TAB_QUERIES,
     benchmark_page_projection,
     build_amfi_benchmark_map_candidate,
     verify_amfi_benchmark_map_candidate,
@@ -1951,6 +1952,38 @@ def test_amfi_benchmark_category_join_preserves_all_declared_names() -> None:
     assert public.manifest["acquisition_route"] == "github"
 
 
+def test_amfi_benchmark_short_category_labels_join_scheme_category_names() -> None:
+    html = b"""
+    <table>
+      <thead><tr><th>Category</th><th>Sub-Category</th><th>Benchmark Index</th></tr></thead>
+      <tbody>
+        <tr><td>Equity</td><td>Large Cap Fund</td><td>Nifty 100</td></tr>
+        <tr><td>Debt</td><td>Banking &amp; PSU Fund</td><td>CRISIL Banking &amp; PSU Index</td></tr>
+      </tbody>
+    </table>
+    """
+    projections = {
+        tab: benchmark_page_projection(html, tab=tab) for tab in AMFI_BENCHMARK_PAGE_TABS
+    }
+    timestamp = datetime(2026, 12, 4, 4, tzinfo=UTC)
+
+    candidate = build_amfi_benchmark_map_candidate(
+        RAW_SCHEME_DATA,
+        projections,
+        DateRange(BENCHMARK_DAY, BENCHMARK_DAY),
+        fetched_at=timestamp,
+        created_at=timestamp,
+        collector_commit="b" * 40,
+        registry=REGISTRY,
+    )
+
+    rows = rows_from_jsonl(candidate.members[NORMALIZED_MEMBER])
+    assert {(row["subject"]["key"], row["values"]["benchmark_name"]) for row in rows} == {
+        ("1001", "Nifty 100"),
+        ("1002", "CRISIL Banking & PSU Index"),
+    }
+
+
 def test_amfi_benchmark_nextjs_projection_preserves_declared_indexes() -> None:
     payload = {
         "allBenchmarkData": {
@@ -1977,6 +2010,51 @@ def test_amfi_benchmark_nextjs_projection_preserves_declared_indexes() -> None:
                 {"name": "CRISIL Large Cap Index", "source_column": "CRISILIndexName"},
                 {"name": "Nifty 100", "source_column": "NSEIndexName"},
             ],
+        }
+    ]
+
+
+def test_amfi_benchmark_rsc_projection_selects_the_requested_tab() -> None:
+    payload = {
+        "tabs": [
+            {"tabName": "Debt Schemes", "tabId": 1},
+            {"tabName": "Debt - Sectoral", "tabId": 2},
+            {"tabName": "Equity - Schemes", "tabId": 3},
+        ],
+        "tabsData": {
+            "1": [
+                {
+                    "Category": "Debt",
+                    "FundCategory": "Overnight Fund",
+                    "NSEIndexName": "NIFTY 1D Rate Index",
+                }
+            ],
+            "2": [
+                {
+                    "Category": "Debt",
+                    "FundCategory": "Financial Services",
+                    "NSEIndexName": "NIFTY Financial Services Debt Index",
+                }
+            ],
+            "3": [
+                {
+                    "Category": "Equity",
+                    "FundCategory": "Large Cap Fund",
+                    "BSEIndex": "BSE 100",
+                }
+            ],
+        },
+    }
+    frame = json.dumps(payload)
+    html = f"<script>self.__next_f.push([1,{json.dumps(frame)}])</script>".encode()
+
+    projection = json.loads(benchmark_page_projection(html, tab="equitySchemes"))
+
+    assert projection["categories"] == [
+        {
+            "category": "Equity",
+            "subcategory": "Large Cap Fund",
+            "benchmarks": [{"name": "BSE 100", "source_column": "BSEIndex"}],
         }
     ]
 
@@ -2343,7 +2421,7 @@ def test_amfi_benchmark_collector_uses_only_fixed_offline_fixtures(tmp_path: Pat
 
     scheme_url = "https://portal.amfiindia.com/DownloadSchemeData_Po.aspx?mf=0"
     pages = {
-        f"https://www.amfiindia.com/otherdata/listofbenchmarkindices?tab={tab}": (
+        f"https://www.amfiindia.com/otherdata/listofbenchmarkindices?tab={_BENCHMARK_TAB_QUERIES[tab]}": (
             BENCHMARK_HTML,
             "text/html",
         )

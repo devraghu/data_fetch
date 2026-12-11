@@ -451,37 +451,37 @@ _PACKAGE_E_QUERY: dict[str, tuple[str, str | re.Pattern[str], re.Pattern[str], s
     "amfi_benchmark_debt": (
         "www.amfiindia.com",
         "/otherdata/listofbenchmarkindices",
-        re.compile(r"tab=debtSchemes"),
+        re.compile(r"tab=debt-schemes"),
         "text/html",
     ),
     "amfi_benchmark_equity": (
         "www.amfiindia.com",
         "/otherdata/listofbenchmarkindices",
-        re.compile(r"tab=equitySchemes"),
+        re.compile(r"tab=equity-schemes"),
         "text/html",
     ),
     "amfi_benchmark_equity_sectoral": (
         "www.amfiindia.com",
         "/otherdata/listofbenchmarkindices",
-        re.compile(r"tab=equitySectoral"),
+        re.compile(r"tab=equity-sectorial"),
         "text/html",
     ),
     "amfi_benchmark_equity_thematic": (
         "www.amfiindia.com",
         "/otherdata/listofbenchmarkindices",
-        re.compile(r"tab=equityThematic"),
+        re.compile(r"tab=equity-thematic"),
         "text/html",
     ),
     "amfi_benchmark_hybrid": (
         "www.amfiindia.com",
         "/otherdata/listofbenchmarkindices",
-        re.compile(r"tab=hybridSchemes"),
+        re.compile(r"tab=hybrid-schemes"),
         "text/html",
     ),
     "amfi_benchmark_solution": (
         "www.amfiindia.com",
         "/otherdata/listofbenchmarkindices",
-        re.compile(r"tab=solutionOriented"),
+        re.compile(r"tab=solution-oriented"),
         "text/html",
     ),
     "amfi_aum_years": (
