@@ -111,6 +111,13 @@ jobs:
           cache: pip
           cache-dependency-path: collector/pyproject.toml
 
+      - name: Install IBJA PDF extractor
+        if: steps.cadence.outputs.run == 'true' && matrix.lane == 'ibja_daily'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends poppler-utils
+          pdftotext -v
+
       - name: Install collector
         if: steps.cadence.outputs.run == 'true'
         working-directory: collector

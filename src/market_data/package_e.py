@@ -1500,6 +1500,7 @@ def build_package_e_candidate(
     *,
     task: TaskKey,
     rows: Sequence[contract.Document],
+    errors: Sequence[contract.Document] = (),
     raw_members: Mapping[str, tuple[bytes, str]],
     requested: DateRange,
     partition_id: str,
@@ -1534,6 +1535,7 @@ def build_package_e_candidate(
     window = requested.fields()
     missing_periods = _missing_periods(missing, window)
     ordered = _ordered_rows(rows, window)
+    package_errors = list(errors)
     oi_warning_groups: set[tuple[str, str, str]] = set()
     if task.dataset_id == "flows_participant_oi":
         oi_warning_groups = _participant_oi_totals(ordered)
@@ -1555,6 +1557,13 @@ def build_package_e_candidate(
                 else row
                 for row in ordered
             ]
+    if oi_warning_groups:
+        package_errors.append(
+            _oi_total_drift_error(
+                len(oi_warning_groups),
+                sample_ref=NORMALIZED_MEMBER,
+            )
+        )
     members, member_meta = _evidence_members(raw_members)
     normalized = b"".join(encode(row) + b"\n" for row in ordered)
     members[NORMALIZED_MEMBER] = normalized
@@ -1610,16 +1619,7 @@ def build_package_e_candidate(
             }
         ],
         "quality": "warning",
-        "errors": (
-            [
-                _oi_total_drift_error(
-                    len(oi_warning_groups),
-                    sample_ref=NORMALIZED_MEMBER,
-                )
-            ]
-            if oi_warning_groups
-            else []
-        ),
+        "errors": package_errors,
     }
     _link_manifest_identity(manifest, kind, parent)
     validate_package_e_rows(manifest, ordered, registry)

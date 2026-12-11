@@ -16,7 +16,11 @@ from zoneinfo import ZoneInfo
 from market_data import contracts_v1 as contract
 from market_data.artifacts import BlobStore
 from market_data.collector import CandidatePackage, CollectorError, DateRange, TaskKey
-from market_data.package_e import NORMALIZED_MEMBER, build_package_e_candidate
+from market_data.package_e import (
+    NORMALIZED_MEMBER,
+    PackageEError,
+    build_package_e_candidate,
+)
 from market_data.package_e_sgb import (
     RBI_SGB_INDEX_BYTES_LIMIT,
     RBI_SGB_NOTIFICATION_BYTES_LIMIT,
@@ -30,7 +34,8 @@ from market_data.transport import Downloader, OpenResponse, https_response
 
 RBI_SGB_MASTER_TASK = TaskKey("sgb_master", "rbi", "github")
 RBI_SGB_MASTER_SOURCE_REF = "rbi_sgb_notification_projection_json"
-RBI_SGB_MASTER_MAPPING_VERSION = "rbi_sgb_notification_projection_v1"
+RBI_SGB_MASTER_MAPPING_VERSION = "rbi_sgb_notification_projection_v2"
+_RBI_SGB_MASTER_MAPPING_VERSION_V1 = "rbi_sgb_notification_projection_v1"
 RBI_SGB_MASTER_BASELINE_START = date(2015, 1, 1)
 RBI_SGB_MASTER_RECOVERY_DAYS = 30
 RBI_SGB_MASTER_MAX_NOTIFICATIONS = 64
@@ -38,7 +43,29 @@ RBI_SGB_INDEX_URL = "https://www.rbi.org.in/scripts/bs_swarnabharat.aspx"
 RBI_SGB_HOST = "www.rbi.org.in"
 RBI_SGB_INDEX_MEMBER = "raw/rbi_sgb_notification_index.json"
 RBI_SGB_INDEX_SCHEMA = "rbi_sgb_notification_index_projection_v1"
-RBI_SGB_NOTIFICATION_SCHEMA = "rbi_sgb_notification_projection_v1"
+RBI_SGB_NOTIFICATION_SCHEMA = "rbi_sgb_notification_projection_v2"
+_RBI_SGB_NOTIFICATION_SCHEMA_V1 = "rbi_sgb_notification_projection_v1"
+_RBI_SGB_NON_ISSUANCE_TITLE = re.compile(
+    r"\b(?:operational|procedural)\s+guidelines?\b"
+    r"|\bmaximum limit of (?:investment|subscription)\b"
+    r"|\bservicing the sovereign gold bonds?\b"
+    r"|\bmarking of lien\b",
+    re.I,
+)
+_RBI_SGB_AMENDMENT_TITLE = re.compile(
+    r"\b(?:amendment|amended|revised|rescheduled|postponed)\b",
+    re.I,
+)
+_RBI_SGB_REVIEWABLE_PARSE_CODES = frozenset(
+    {
+        "RBI_SGB_NOTIFICATION_AMENDMENT",
+        "RBI_SGB_NOTIFICATION_DATE",
+        "RBI_SGB_NOTIFICATION_EMPTY",
+        "RBI_SGB_NOTIFICATION_PERIOD",
+        "RBI_SGB_NOTIFICATION_ROW",
+    }
+)
+_RBI_SGB_NON_ISSUANCE_CODE = "RBI_SGB_NOTICE_NON_ISSUANCE"
 _RBI_NOTIFICATION_URL = re.compile(
     r"https://(?:www\.)?rbi\.org\.in/Scripts/NotificationUser\.aspx\?"
     r"Id=([1-9][0-9]{0,7})(?:&Mode=0)?\Z",
@@ -172,13 +199,39 @@ def _notification_projection(
     document_id: str,
     index_entry: Mapping[str, object],
 ) -> bytes:
-    tranches = parse_rbi_sgb_notification(raw)
+    title = str(index_entry["title"])
+    if _RBI_SGB_AMENDMENT_TITLE.search(title):
+        disposition = "unresolved"
+        diagnostic_code = "RBI_SGB_NOTIFICATION_AMENDMENT"
+        tranches = ()
+    else:
+        try:
+            tranches = parse_rbi_sgb_notification(raw)
+        except PackageEError as exc:
+            diagnostic_code = str(exc).split(":", 1)[0]
+            if diagnostic_code not in _RBI_SGB_REVIEWABLE_PARSE_CODES:
+                raise
+            if (
+                diagnostic_code == "RBI_SGB_NOTIFICATION_EMPTY"
+                and _RBI_SGB_NON_ISSUANCE_TITLE.search(title)
+            ):
+                disposition = "excluded"
+                diagnostic_code = _RBI_SGB_NON_ISSUANCE_CODE
+            else:
+                disposition = "unresolved"
+            tranches = ()
+        else:
+            disposition = "issuance"
+            diagnostic_code = None
+
     projection: dict[str, Any] = {
         "schema": RBI_SGB_NOTIFICATION_SCHEMA,
         "source": {
             **dict(index_entry),
             "source_sha256": sha256(raw).hexdigest(),
         },
+        "disposition": disposition,
+        "diagnostic_code": diagnostic_code,
         "tranches": [
             {
                 "label": item.label,
@@ -257,24 +310,55 @@ def _read_notification_projection(
     *,
     document_id: str,
     index_entry: Mapping[str, object],
-) -> tuple[RbiSgbIssueTranche, ...]:
+) -> tuple[tuple[RbiSgbIssueTranche, ...], str, str | None]:
     document = _strict_document(payload, "RBI_SGB_MASTER_NOTIFICATION_PROJECTION")
-    if (
-        set(document) != {"schema", "source", "tranches"}
-        or document.get("schema") != RBI_SGB_NOTIFICATION_SCHEMA
-        or not isinstance(document.get("source"), dict)
-        or not isinstance(document.get("tranches"), list)
-        or not 1 <= len(document["tranches"]) <= 64
-    ):
+    schema = document.get("schema")
+    if schema == _RBI_SGB_NOTIFICATION_SCHEMA_V1:
+        if (
+            set(document) != {"schema", "source", "tranches"}
+            or not isinstance(document.get("source"), dict)
+            or not isinstance(document.get("tranches"), list)
+            or not 1 <= len(document["tranches"]) <= 64
+        ):
+            raise CollectorError("RBI_SGB_MASTER_NOTIFICATION_PROJECTION")
+        disposition = "issuance"
+        diagnostic_code = None
+    elif schema == RBI_SGB_NOTIFICATION_SCHEMA:
+        if (
+            set(document)
+            != {"schema", "source", "disposition", "diagnostic_code", "tranches"}
+            or not isinstance(document.get("source"), dict)
+            or not isinstance(document.get("tranches"), list)
+            or document.get("disposition") not in {"issuance", "excluded", "unresolved"}
+        ):
+            raise CollectorError("RBI_SGB_MASTER_NOTIFICATION_PROJECTION")
+        disposition = str(document["disposition"])
+        diagnostic_code = document.get("diagnostic_code")
+        if disposition == "issuance":
+            if diagnostic_code is not None or not 1 <= len(document["tranches"]) <= 64:
+                raise CollectorError("RBI_SGB_MASTER_NOTIFICATION_PROJECTION")
+        elif disposition == "excluded":
+            if (
+                diagnostic_code != _RBI_SGB_NON_ISSUANCE_CODE
+                or document["tranches"] != []
+            ):
+                raise CollectorError("RBI_SGB_MASTER_NOTIFICATION_PROJECTION")
+        elif (
+            diagnostic_code not in _RBI_SGB_REVIEWABLE_PARSE_CODES
+            or document["tranches"] != []
+        ):
+            raise CollectorError("RBI_SGB_MASTER_NOTIFICATION_PROJECTION")
+    else:
         raise CollectorError("RBI_SGB_MASTER_NOTIFICATION_PROJECTION")
-    source = document["source"]
-    expected_source = dict(index_entry)
+
     if (
-        set(source) != set(expected_source) | {"source_sha256"}
-        or any(source.get(key) != value for key, value in expected_source.items())
-        or source.get("document_id") != document_id
-        or not isinstance(source.get("source_sha256"), str)
-        or not _DIGEST.fullmatch(source["source_sha256"])
+        set(document["source"]) != set(index_entry) | {"source_sha256"}
+        or any(
+            document["source"].get(key) != value for key, value in index_entry.items()
+        )
+        or document["source"].get("document_id") != document_id
+        or not isinstance(document["source"].get("source_sha256"), str)
+        or not _DIGEST.fullmatch(document["source"]["source_sha256"])
     ):
         raise CollectorError("RBI_SGB_MASTER_NOTIFICATION_PROJECTION")
     tranches: list[RbiSgbIssueTranche] = []
@@ -299,7 +383,9 @@ def _read_notification_projection(
             raise CollectorError("RBI_SGB_MASTER_DUPLICATE_TRANCHE")
         seen.add(identity)
         tranches.append(RbiSgbIssueTranche(item["label"], issue_date, item["subscription_period"]))
-    return tuple(tranches)
+    if disposition != "issuance" and tranches:
+        raise CollectorError("RBI_SGB_MASTER_NOTIFICATION_PROJECTION")
+    return tuple(tranches), disposition, diagnostic_code
 
 
 def _rows_from_projections(
@@ -317,11 +403,13 @@ def _rows_from_projections(
     rows: list[contract.Document] = []
     for document_id in sorted(index_entries, key=int):
         projection = notification_projections[document_id]
-        tranches = _read_notification_projection(
+        tranches, disposition, _diagnostic_code = _read_notification_projection(
             projection,
             document_id=document_id,
             index_entry=index_entries[document_id],
         )
+        if disposition != "issuance":
+            continue
         evidence = sha256(projection).hexdigest()
         for row in rbi_sgb_notification_rows(tranches, document_id=document_id, evidence=evidence):
             day = date.fromisoformat(row["values"]["issue_date"])
@@ -348,6 +436,60 @@ def _read_notification_projection_source_digest(payload: bytes) -> str:
     return source["source_sha256"]
 
 
+def _notification_review_errors(
+    notification_projections: Mapping[str, bytes],
+) -> list[contract.Document]:
+    reviewed: dict[str, list[str]] = {"excluded": [], "unresolved": []}
+    for document_id, projection in notification_projections.items():
+        document = _strict_document(projection, "RBI_SGB_MASTER_NOTIFICATION_PROJECTION")
+        if document.get("schema") != RBI_SGB_NOTIFICATION_SCHEMA:
+            continue
+        disposition = document.get("disposition")
+        if disposition in reviewed:
+            reviewed[disposition].append(document_id)
+
+    errors: list[contract.Document] = []
+    if reviewed["excluded"]:
+        first_id = min(reviewed["excluded"], key=int)
+        count = len(reviewed["excluded"])
+        errors.append(
+            {
+                "code": "RBI_SGB_NOTICE_EXCLUDED",
+                "category": "source_coverage",
+                "stage": "normalize",
+                "http_code": None,
+                "subprocess_code": None,
+                "retryable": False,
+                "message": (
+                    f"{count} RBI SGB notice(s) matched explicit non-issuance title "
+                    "markers; retained as projections, not tranche observations"
+                ),
+                "attempt_count": 1,
+                "sample_ref": f"raw/rbi_sgb_notification_{first_id}.json",
+            }
+        )
+    if reviewed["unresolved"]:
+        first_id = min(reviewed["unresolved"], key=int)
+        count = len(reviewed["unresolved"])
+        errors.append(
+            {
+                "code": "RBI_SGB_NOTICE_UNRESOLVED",
+                "category": "source_coverage",
+                "stage": "normalize",
+                "http_code": None,
+                "subprocess_code": None,
+                "retryable": False,
+                "message": (
+                    f"{count} RBI SGB notice(s) remain unresolved; per-notice parser "
+                    "codes are retained and amendment precedence is not inferred"
+                ),
+                "attempt_count": 1,
+                "sample_ref": f"raw/rbi_sgb_notification_{first_id}.json",
+            }
+        )
+    return errors
+
+
 def _build_candidate(
     *,
     index_projection: bytes,
@@ -357,6 +499,7 @@ def _build_candidate(
     created_at: datetime,
     collector_commit: str,
     registry: contract.Document,
+    mapping_version: str = RBI_SGB_MASTER_MAPPING_VERSION,
 ) -> CandidatePackage:
     rows = _rows_from_projections(
         index_projection,
@@ -375,15 +518,17 @@ def _build_candidate(
             projection,
             "application/json",
         )
+    review_errors = _notification_review_errors(notification_projections)
     return build_package_e_candidate(
         task=RBI_SGB_MASTER_TASK,
         rows=rows,
+        errors=review_errors,
         raw_members=raw_members,
         requested=requested,
         partition_id=f"rbi_sgb_issue_dates_{requested.start}_{requested.end}",
         scope="rbi_sgb_notification_issue_dates",
         source_ref=RBI_SGB_MASTER_SOURCE_REF,
-        mapping_version=RBI_SGB_MASTER_MAPPING_VERSION,
+        mapping_version=mapping_version,
         fetched_at=fetched_at,
         created_at=created_at,
         collector_commit=collector_commit,
@@ -509,7 +654,8 @@ def verify_rbi_sgb_master_candidate(  # noqa: C901 - bind source inventory and n
         or doc.get("provider_id") != "rbi"
         or doc.get("acquisition_route") != "github"
         or doc.get("source_ref") != RBI_SGB_MASTER_SOURCE_REF
-        or doc.get("mapping_version") != RBI_SGB_MASTER_MAPPING_VERSION
+        or doc.get("mapping_version")
+        not in {RBI_SGB_MASTER_MAPPING_VERSION, _RBI_SGB_MASTER_MAPPING_VERSION_V1}
     ):
         raise CollectorError("RBI_SGB_MASTER_PACKAGE_INVALID")
     partitions = doc.get("partitions")
@@ -566,6 +712,7 @@ def verify_rbi_sgb_master_candidate(  # noqa: C901 - bind source inventory and n
         created_at=created_at,
         collector_commit=str(doc.get("collector_commit", "")),
         registry=registry,
+        mapping_version=str(doc.get("mapping_version", "")),
     )
     source_manifest = {key: value for key, value in doc.items() if key not in _PUBLICATION_FIELDS}
     rebuilt_manifest = {

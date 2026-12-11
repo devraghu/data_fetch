@@ -1132,17 +1132,39 @@ def test_rbi_sgb_master_publishes_sanitized_rbi_notification_projections(
         b"<html><body><table><tr><td>Sovereign Gold Bond Scheme</td></tr>"
         b"<tr><td><a href='https://rbi.org.in/Scripts/NotificationUser.aspx?Id=1234&amp;Mode=0'>"
         b"Jan 01, 2024 Sovereign Gold Bond Scheme 2023-24 Series III</a></td></tr>"
+        b"<tr><td><a href='https://www.rbi.org.in/Scripts/NotificationUser.aspx?Id=1235'>"
+        b"Jan 01, 2016 Sovereign Gold Bonds 2016-17 Operational Guidelines</a></td></tr>"
+        b"<tr><td><a href='https://www.rbi.org.in/Scripts/NotificationUser.aspx?Id=1236'>"
+        b"Jan 01, 2015 Sovereign Gold Bonds, 2015-16</a></td></tr>"
         b"</table></body></html>"
     )
     notification_raw = (
         b"<html><body><table>"
-        b"<tr><th>S. No.</th><th>Tranche</th><th>Date of Subscription</th>"
+        b"<tr><th>S. No.</th><th>Tranche</th><th>Subscription Period</th>"
         b"<th>Date of Issuance</th></tr>"
         b"<tr><td>1</td><td>2023-24 Series III</td><td>Dec 18-22, 2023</td>"
         b"<td>December 28, 2023</td></tr>"
+        b"<tr><td>2.</td><td>2020-21 Series V</td><td>August 3-7, 2020</td>"
+        b"<td>Aug 11, 2020</td></tr>"
         b"</table></body></html>"
     )
-    fixtures = {index_url: index_raw, notification_url: notification_raw}
+    excluded_url = "https://www.rbi.org.in/Scripts/NotificationUser.aspx?Id=1235"
+    unresolved_url = "https://www.rbi.org.in/Scripts/NotificationUser.aspx?Id=1236"
+    excluded_raw = b"<html><body><p>Operational guidelines for the scheme.</p></body></html>"
+    unresolved_raw = (
+        b"<html><body><p>It has been decided to shift the issue date from "
+        b"November 26, 2015 to November 30, 2015.</p>"
+        b"<table><tr><th>S. No.</th><th>Tranche</th><th>Subscription Period</th>"
+        b"<th>Date of Issuance</th></tr><tr><td>1</td><td>2015-16 Series I</td>"
+        b"<td>November 5-20, 2015</td><td>November 30, 2015</td></tr></table>"
+        b"</body></html>"
+    )
+    fixtures = {
+        index_url: index_raw,
+        notification_url: notification_raw,
+        excluded_url: excluded_raw,
+        unresolved_url: unresolved_raw,
+    }
     calls: list[str] = []
     today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
     candidate = collect_candidate(
@@ -1153,22 +1175,38 @@ def test_rbi_sgb_master_publishes_sanitized_rbi_notification_projections(
         registry=REGISTRY,
         open_response=_rbi_sgb_response_fixtures(fixtures, calls),
     )
-    assert calls == [index_url, notification_url]
+    assert calls == [index_url, notification_url, excluded_url, unresolved_url]
     assert candidate.manifest["source_ref"] == RBI_SGB_MASTER_PROJECTION_SOURCE_REF
     assert candidate.manifest["dataset_id"] == "sgb_master"
     assert all(member["content_type"] != "text/html" for member in candidate.manifest["members"])
     rows = rows_from_jsonl(candidate.members[NORMALIZED_MEMBER])
-    assert len(rows) == 1
-    assert rows[0]["values"]["issue_date"] == "2023-12-28"
-    assert rows[0]["values"]["isin"] is None
-    assert rows[0]["values"]["coupon_percent"] is None
-    assert "subscription_period=Dec 18-22, 2023" in rows[0]["values"]["terms"]
+    assert len(rows) == 2
+    by_date = {row["values"]["issue_date"]: row for row in rows}
+    assert by_date["2023-12-28"]["values"]["isin"] is None
+    assert by_date["2023-12-28"]["values"]["coupon_percent"] is None
+    assert "subscription_period=Dec 18-22, 2023" in by_date["2023-12-28"]["values"]["terms"]
+    assert "tranche=2020-21 Series V" in by_date["2020-08-11"]["values"]["terms"]
+    assert "subscription_period=August 3-7, 2020" in by_date["2020-08-11"]["values"]["terms"]
 
     index_projection = json.loads(candidate.members["raw/rbi_sgb_notification_index.json"])
-    assert index_projection["entries"][0]["document_id"] == "1234"
+    assert [entry["document_id"] for entry in index_projection["entries"]] == [
+        "1234",
+        "1235",
+        "1236",
+    ]
     raw_path = "raw/rbi_sgb_notification_1234.json"
     page_projection = json.loads(candidate.members[raw_path])
     assert page_projection["source"]["source_sha256"] == sha256(notification_raw).hexdigest()
+    assert page_projection["disposition"] == "issuance"
+    excluded_projection = json.loads(candidate.members["raw/rbi_sgb_notification_1235.json"])
+    assert excluded_projection["disposition"] == "excluded"
+    unresolved_projection = json.loads(candidate.members["raw/rbi_sgb_notification_1236.json"])
+    assert unresolved_projection["disposition"] == "unresolved"
+    assert unresolved_projection["diagnostic_code"] == "RBI_SGB_NOTIFICATION_AMENDMENT"
+    assert {item["code"] for item in candidate.manifest["errors"]} == {
+        "RBI_SGB_NOTICE_EXCLUDED",
+        "RBI_SGB_NOTICE_UNRESOLVED",
+    }
 
     verify_rbi_sgb_master_candidate(candidate.manifest, candidate.members, REGISTRY)
     public = public_candidate(candidate, lane="rbi_sgb_master", registry=REGISTRY)

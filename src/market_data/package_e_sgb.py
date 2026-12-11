@@ -1722,6 +1722,14 @@ def rbi_sgb_notification_evidence(
 
 
 _RBI_ISSUE_DATE = re.compile(r"([A-Z][a-z]+) ([0-9]{1,2}), ([0-9]{4})(?:, [A-Z][a-z]+)?")
+_RBI_AMENDMENT_NOTICE = re.compile(
+    r"\bshift(?:ed)?\s+the\s+(?:issue|issuance)\s+date\b"
+    r"|\b(?:issue|issuance)\s+date\s+(?:has been|is)\s+"
+    r"(?:changed|revised|shifted|rescheduled|postponed)\b"
+    r"|\b(?:issue|issuance|subscription)\s+(?:date|period)\s+"
+    r"(?:has been|is)\s+(?:amended|revised|rescheduled|postponed)\b",
+    re.I,
+)
 _RBI_PROSE_LABEL = re.compile(
     r"\bSovereign Gold Bonds,\s*(20[0-9]{2}(?:\s*[-–/]\s*[0-9]{2,4})?)\b",
     re.I,
@@ -1744,6 +1752,11 @@ def parse_rbi_sgb_notification(raw: bytes) -> tuple[RbiSgbIssueTranche, ...]:
     inferred from the scheme name or from the linked-but-separate terms PDF.
     """
     soup = _rbi_soup(raw, RBI_SGB_NOTIFICATION_BYTES_LIMIT, "RBI_SGB_NOTIFICATION")
+    text = " ".join(soup.get_text(" ").split())
+    if _RBI_AMENDMENT_NOTICE.search(text):
+        raise PackageEError(
+            "RBI_SGB_NOTIFICATION_AMENDMENT: amendment precedence is not established"
+        )
     tranches: dict[tuple[str, date], RbiSgbIssueTranche] = {}
     for table in soup.find_all("table"):
         rows = table.find_all("tr", recursive=False)
@@ -1754,9 +1767,11 @@ def parse_rbi_sgb_notification(raw: bytes) -> tuple[RbiSgbIssueTranche, ...]:
                 for cell in row.find_all(["td", "th"], recursive=False)
             ]
             joined = " ".join(cells)
-            if all(
-                token in joined for token in ("tranche", "date of subscription", "date of issuance")
-            ):
+            has_subscription = (
+                "date of subscription" in joined or "subscription period" in joined
+            )
+            has_issuance = "date of issuance" in joined or "date of issue" in joined
+            if "tranche" in joined and has_subscription and has_issuance:
                 header_index = index
                 break
         if header_index is None:
@@ -1774,18 +1789,16 @@ def parse_rbi_sgb_notification(raw: bytes) -> tuple[RbiSgbIssueTranche, ...]:
                 raise PackageEError(
                     "RBI_SGB_NOTIFICATION_ROW: issue row has a tranche and explicit issuance date"
                 )
-            try:
-                issue_date = datetime.strptime(
-                    " ".join(date_match.group(index) for index in (1, 2, 3)), "%B %d %Y"
-                ).date()
-            except ValueError:
+            issue_date = _parse_rbi_english_date(
+                " ".join(date_match.group(index) for index in (1, 2, 3))
+            )
+            if issue_date is None:
                 raise PackageEError(
                     "RBI_SGB_NOTIFICATION_DATE: issuance date is a calendar date"
-                ) from None
+                )
             tranche = RbiSgbIssueTranche(label, issue_date, cells[2])
             tranches[(label, issue_date)] = tranche
     if not tranches:
-        text = " ".join(soup.get_text(" ").split())
         labels = set(_RBI_PROSE_LABEL.findall(text))
         periods = set(_RBI_PROSE_SUBSCRIPTION.findall(text))
         issue_dates = set(_RBI_PROSE_ISSUE_DATE.findall(text))
@@ -1796,14 +1809,13 @@ def parse_rbi_sgb_notification(raw: bytes) -> tuple[RbiSgbIssueTranche, ...]:
         if label_is_unambiguous and len(periods) == len(issue_dates) == 1:
             (start_text, end_text), = periods
             (issue_date_text,) = issue_dates
-            try:
-                start = datetime.strptime(start_text, "%B %d, %Y").date()
-                end = datetime.strptime(end_text, "%B %d, %Y").date()
-                issue_date = datetime.strptime(issue_date_text, "%B %d, %Y").date()
-            except ValueError:
+            start = _parse_rbi_english_date(start_text)
+            end = _parse_rbi_english_date(end_text)
+            issue_date = _parse_rbi_english_date(issue_date_text)
+            if start is None or end is None or issue_date is None:
                 raise PackageEError(
                     "RBI_SGB_NOTIFICATION_DATE: explicit prose dates are calendar dates"
-                ) from None
+                )
             if start > end:
                 raise PackageEError(
                     "RBI_SGB_NOTIFICATION_PERIOD: explicit subscription period is ordered"
@@ -1818,6 +1830,15 @@ def parse_rbi_sgb_notification(raw: bytes) -> tuple[RbiSgbIssueTranche, ...]:
     if len(tranches) > 64:
         raise PackageEError("RBI_SGB_NOTIFICATION_LIMIT: too many issue rows")
     return tuple(sorted(tranches.values(), key=lambda item: (item.issue_date, item.label)))
+
+
+def _parse_rbi_english_date(value: str) -> date | None:
+    for date_format in ("%B %d %Y", "%b %d %Y", "%B %d, %Y", "%b %d, %Y"):
+        try:
+            return datetime.strptime(value, date_format).date()
+        except ValueError:
+            continue
+    return None
 
 
 @dataclass(frozen=True, slots=True)
