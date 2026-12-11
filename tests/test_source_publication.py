@@ -114,6 +114,7 @@ from market_data.transport import (
 )
 from market_data.trendlyne_metadata_package import (
     TRENDLYNE_PROJECTION_MEMBER,
+    _parse_index,
     build_trendlyne_candidate,
     trendlyne_page_projection,
     verify_trendlyne_holdings_candidate,
@@ -2261,6 +2262,53 @@ def test_trendlyne_collector_runs_on_offline_fixtures(
         for error in candidate.manifest["errors"]
     )
     assert "https://trendlyne.com/mutual-fund/nav/5678/ambiguous-scheme/" not in calls
+
+
+def test_trendlyne_index_skips_conflicting_scheme_codes_within_one_index() -> None:
+    raw = json.dumps(
+        {
+            "body": {
+                "tableData": [
+                    [
+                        {
+                            "url": "/mutual-fund/nav/1234/first-scheme/",
+                            "scheme_code": "1001",
+                            "isin": None,
+                            "pk": 1234,
+                        }
+                    ],
+                    [
+                        {
+                            "url": "/mutual-fund/nav/5678/conflicting-scheme/",
+                            "scheme_code": "1001",
+                            "isin": None,
+                            "pk": 5678,
+                        }
+                    ],
+                    [
+                        {
+                            "url": "/mutual-fund/nav/1235/stable-scheme/",
+                            "scheme_code": "1002",
+                            "isin": None,
+                            "pk": 1235,
+                        }
+                    ],
+                ]
+            }
+        }
+    ).encode()
+    discovery, seeds, ambiguous = _parse_index(
+        raw,
+        source_url="https://trendlyne.com/mutual-fund/getMFdata/?amc=101",
+        base_url="https://trendlyne.com/mutual-fund/amc/101/example/",
+        amc_id=101,
+        tab="ALL",
+        fetched_at=datetime(2026, 12, 11, tzinfo=UTC),
+    )
+    assert ambiguous == {"1001"}
+    assert [item["scheme_code"] for item in seeds] == ["1002"]
+    assert discovery["ambiguous_rows"] == 1
+    assert [item["scheme_code"] for item in discovery["schemes"]] == ["1002"]
 
 
 def test_amfi_benchmark_collector_uses_only_fixed_offline_fixtures(tmp_path: Path) -> None:

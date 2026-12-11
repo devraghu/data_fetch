@@ -467,7 +467,7 @@ def _parse_index(
     amc_id: int,
     tab: str,
     fetched_at: datetime,
-) -> tuple[dict[str, object], list[dict[str, object]]]:
+) -> tuple[dict[str, object], list[dict[str, object]], set[str]]:
     if not raw or len(raw) > _MAX_INDEX_BYTES:
         raise CollectorError("TRENDLYNE_SCHEME_INDEX_SIZE")
     try:
@@ -480,6 +480,7 @@ def _parse_index(
         raise CollectorError("TRENDLYNE_SCHEME_INDEX_SCHEMA")
 
     seeds: dict[str, dict[str, object]] = {}
+    ambiguous_codes: set[str] = set()
     rejected = 0
     for row in table_data:
         first = row[0] if isinstance(row, list) and row else None
@@ -507,9 +508,13 @@ def _parse_index(
             "scheme_pk": page_pk,
             "source_url": url,
         }
+        if code in ambiguous_codes:
+            continue
         prior = seeds.get(code)
         if prior is not None and prior != item:
-            raise CollectorError("TRENDLYNE_SCHEME_INDEX_AMBIGUOUS")
+            ambiguous_codes.add(code)
+            seeds.pop(code, None)
+            continue
         seeds[code] = item
 
     source_digest = sha256(raw).hexdigest()
@@ -523,9 +528,9 @@ def _parse_index(
         "tab": tab,
         "schemes": [seeds[key] for key in sorted(seeds)],
         "rejected_rows": rejected,
-        "ambiguous_rows": 0,
+        "ambiguous_rows": len(ambiguous_codes),
     }
-    return record, list(seeds.values())
+    return record, list(seeds.values()), ambiguous_codes
 
 
 def trendlyne_page_projection(
@@ -1517,7 +1522,7 @@ def build_trendlyne_candidate(
             _error(
                 "TRENDLYNE_AMBIGUOUS_SCHEME_CODES_SKIPPED",
                 "coverage",
-                f"{ambiguous_index_rows} conflicting scheme-index row(s) were skipped "
+                f"{ambiguous_index_rows} ambiguous scheme-code group(s) were skipped "
                 "rather than selecting an ambiguous identity",
             )
         )
@@ -1808,7 +1813,7 @@ def collect_trendlyne_candidate(
                     break
                 continue
             raw = store.verify(receipt.blob).read_bytes()
-            discovery, seeds = _parse_index(
+            discovery, seeds, local_ambiguities = _parse_index(
                 raw,
                 source_url=url,
                 base_url=amc_url,
@@ -1816,7 +1821,21 @@ def collect_trendlyne_candidate(
                 tab=tab,
                 fetched_at=receipt.fetched_at,
             )
-            ambiguous_here: set[str] = set()
+            ambiguous_here = set(local_ambiguities)
+            for code in local_ambiguities:
+                ambiguous_codes.add(code)
+                if seed_sources.pop(code, None) is not None:
+                    for earlier in discovery_records:
+                        schemes = earlier.get("schemes")
+                        if isinstance(schemes, list) and any(
+                            item["scheme_code"] == code for item in schemes
+                        ):
+                            earlier["schemes"] = [
+                                item for item in schemes if item["scheme_code"] != code
+                            ]
+                            earlier["ambiguous_rows"] = (
+                                int(earlier.get("ambiguous_rows", 0)) + 1
+                            )
             for seed in seeds:
                 code = str(seed["scheme_code"])
                 if code in ambiguous_codes:
@@ -1828,8 +1847,10 @@ def collect_trendlyne_candidate(
                     seed_sources.pop(code, None)
                     ambiguous_here.add(code)
                     for earlier in discovery_records:
-                        schemes = earlier["schemes"]
-                        if any(item["scheme_code"] == code for item in schemes):
+                        schemes = earlier.get("schemes")
+                        if isinstance(schemes, list) and any(
+                            item["scheme_code"] == code for item in schemes
+                        ):
                             earlier["schemes"] = [
                                 item for item in schemes if item["scheme_code"] != code
                             ]
