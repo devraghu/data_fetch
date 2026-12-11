@@ -712,6 +712,20 @@ Year: <select name="listYear"><option selected="selected">2026</option></select>
     )
     expected = candidate.manifest["partitions"][0]["expected_range"]
     assert expected == {"start": "2026-01-01", "end": "2026-03-31"}
+    public = public_candidate(candidate, lane="nsdl_fpi", registry=REGISTRY)
+    assert public.manifest["classification"] == "public_eligible"
+    assert any(
+        item["content_type"] == "text/html" for item in public.manifest["members"]
+    )
+
+    other_source = json.loads(encode(candidate.manifest))
+    other_source["source_ref"] = "nsdl_other_html"
+    with pytest.raises(SourcePublicationError, match="PUBLICATION_GRANT_REQUIRED"):
+        public_candidate(
+            CandidatePackage(other_source, dict(candidate.members)),
+            lane="nsdl_fpi",
+            registry=REGISTRY,
+        )
 
 
 def test_yahoo_backed_lanes_use_bounded_60_day_recovery_windows() -> None:
@@ -2614,7 +2628,9 @@ def test_snapshot_identity_ignores_fetch_and_creation_timestamps() -> None:
 
 
 def test_public_candidate_rejects_ungranted_task_and_html() -> None:
-    assert PUBLIC_HTML_EVIDENCE_LANES == frozenset({"groww_cash_flows", "rbi_reference_fx"})
+    assert PUBLIC_HTML_EVIDENCE_LANES == frozenset(
+        {"groww_cash_flows", "nsdl_fpi", "rbi_reference_fx"}
+    )
     original = candidate()
     wrong_task = json.loads(encode(original.manifest))
     wrong_task["provider_id"] = "unlisted-provider"

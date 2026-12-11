@@ -169,3 +169,11 @@ Attribute Tigzig's distribution and NSDL FPI Monitor as the underlying source.
 This notice records the operator's permission for those uses; it is not a
 general license grant to downstream users or a license for this repository's
 code.
+
+Separately, on 2026-12-11 the operator authorized publishing the original raw
+HTML evidence for the direct NSDL FPI lane only: source ref
+`nsdl_fpi_yearwise_rpttype6_html` (the Yearwise `RptType=6` report) in
+`devraghu/data_fetch`. This does not authorize other NSDL pages/report types,
+or publication of this evidence to other repositories. Preserve NSDL
+attribution. The permission is not a downstream data license or evidence of
+historical completeness.

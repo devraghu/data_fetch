@@ -28,7 +28,9 @@ OPERATOR_RIGHTS_REF = "operator_confirmed_stage1_publication_2026_11_20"
 _SNAPSHOT_PREFIX = "source-"
 _TIMESTAMP_FIELDS = ("created_at", "fetched_at")
 _NORMALIZED_MEMBER = "normalized/observations.jsonl"
-PUBLIC_HTML_EVIDENCE_LANES = frozenset({"groww_cash_flows", "rbi_reference_fx"})
+PUBLIC_HTML_EVIDENCE_LANES = frozenset(
+    {"groww_cash_flows", "nsdl_fpi", "rbi_reference_fx"}
+)
 
 
 class SourcePublicationError(ValueError):

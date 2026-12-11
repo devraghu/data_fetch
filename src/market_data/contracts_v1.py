@@ -608,6 +608,11 @@ def _private_evidence_members(doc: Document) -> None:
                     and doc["provider_id"] == "rbi"
                     and doc["source_ref"] == "rbi_reference_rate_archive_html"
                 )
+                or (
+                    dataset == "flows_fpi_monthly"
+                    and doc["provider_id"] == "nsdl"
+                    and doc["source_ref"] == "nsdl_fpi_yearwise_rpttype6_html"
+                )
             )
         )
         require(
@@ -616,7 +621,7 @@ def _private_evidence_members(doc: Document) -> None:
                 private_html
                 or (
                     public_html_grant
-                    and dataset in {"flows_cash", "fx_rates"}
+                    and dataset in {"flows_cash", "flows_fpi_monthly", "fx_rates"}
                 )
             )
             and acquisition == "local_direct"
