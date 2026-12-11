@@ -2369,8 +2369,9 @@ def test_amfi_benchmark_collector_uses_only_fixed_offline_fixtures(tmp_path: Pat
     verify_amfi_benchmark_map_candidate(candidate.manifest, candidate.members, REGISTRY)
 
 
-def test_amfi_aum_candidate_preserves_quarterly_components() -> None:
-    years = b'{"data":[{"id":26,"financial_year":"2026-27"}]}'
+@pytest.mark.parametrize("financial_year", ["2026-27", "April 2026 - March 2027"])
+def test_amfi_aum_candidate_preserves_quarterly_components(financial_year: str) -> None:
+    years = json.dumps({"data": [{"id": 26, "financial_year": financial_year}]}).encode()
     periods = b'{"data":{"periods":[{"id":3,"period":"Jul-Sep"}]}}'
     schemes = (
         b'{"data":[{"schemes":[{"AMFI_Code":101,"AverageAumForTheMonth":'

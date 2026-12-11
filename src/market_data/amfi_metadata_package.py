@@ -38,6 +38,9 @@ _MAX_NAVALL_BYTES = 32 * 1024**2
 _MAX_AUM_BYTES = 16 * 1024**2
 _MAX_ID = re.compile(r"[0-9]{1,12}")
 _FY_LABEL = re.compile(r"\s*(?:FY\s*)?(20[0-9]{2})\s*[-–/]\s*(20[0-9]{2}|[0-9]{2})\s*", re.I)
+_FY_MONTH_LABEL = re.compile(
+    r"\s*April\s+(20[0-9]{2})\s*[-–/]\s*March\s+(20[0-9]{2})\s*", re.I
+)
 _MONTHS = {
     name: number
     for number, names in enumerate(
@@ -273,11 +276,19 @@ def _financial_year_start(value: object) -> int | None:
     if not isinstance(value, str):
         return None
     match = _FY_LABEL.fullmatch(value)
-    if match is None:
-        return None
-    first = int(match.group(1))
-    last_text = match.group(2)
-    last = int(last_text) if len(last_text) == 4 else (first // 100) * 100 + int(last_text)
+    if match is not None:
+        first = int(match.group(1))
+        last_text = match.group(2)
+        last = (
+            int(last_text)
+            if len(last_text) == 4
+            else (first // 100) * 100 + int(last_text)
+        )
+    else:
+        match = _FY_MONTH_LABEL.fullmatch(value)
+        if match is None:
+            return None
+        first, last = (int(part) for part in match.groups())
     if last != first + 1:
         return None
     return first
