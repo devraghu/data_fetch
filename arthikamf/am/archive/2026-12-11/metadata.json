@@ -1,5 +1,5 @@
 {
-  "fetched_at_utc": "2026-12-11T04:31:19+00:00",
+  "fetched_at_utc": "2026-12-11T06:48:35+00:00",
   "report_date": "10-Dec-2026",
   "runner": "github-actions",
   "sources": {
@@ -10,7 +10,7 @@
       "content_type": "text/plain",
       "bytes": 1538810,
       "saved_path": "arthikamf/am/latest/raw/NAVAll.txt",
-      "sha256": "9034c496ebcab35f628c65919105f605c0906e831d032d54c6cb0e07f32bf41a",
+      "sha256": "d47529cebe26b284dab2bbaf13a7aac32c926242d5acf74a9b082f1e594e6601",
       "error": null
     },
     "aum_average_aum": {
