@@ -1,6 +1,6 @@
 {
-  "fetched_at_utc": "2026-12-10T04:37:48+00:00",
-  "report_date": "09-Dec-2026",
+  "fetched_at_utc": "2026-12-11T04:31:19+00:00",
+  "report_date": "10-Dec-2026",
   "runner": "github-actions",
   "sources": {
     "navall": {
@@ -8,9 +8,9 @@
       "final_url": "https://portal.amfiindia.com/spages/NAVAll.txt",
       "status_code": 200,
       "content_type": "text/plain",
-      "bytes": 1536016,
+      "bytes": 1538810,
       "saved_path": "arthikamf/am/latest/raw/NAVAll.txt",
-      "sha256": "92e3496c228857decd9e8cd2a7cdcdd9007cc0098719adbcad8264214fed3482",
+      "sha256": "9034c496ebcab35f628c65919105f605c0906e831d032d54c6cb0e07f32bf41a",
       "error": null
     },
     "aum_average_aum": {
@@ -18,9 +18,9 @@
       "final_url": "https://www.amfiindia.com/aum-data/average-aum",
       "status_code": 200,
       "content_type": "text/html; charset=utf-8",
-      "bytes": 286466,
+      "bytes": 286475,
       "saved_path": "arthikamf/am/latest/raw/aum_average_aum.html",
-      "sha256": "de72f02b60ddb3077391d66007e007741572bcacdef138e382ae03d3af4e1e4d",
+      "sha256": "86c5b518a499d6f6ca63c5dc52d01cda4f4acf08bd17cb203c216f69ab4b3e93",
       "error": null
     },
     "benchmark_xlsx": {
@@ -108,9 +108,9 @@
       "final_url": "https://www.amfiindia.com/aboutamfi?tab=members",
       "status_code": 200,
       "content_type": "text/html; charset=utf-8",
-      "bytes": 362876,
+      "bytes": 362885,
       "saved_path": "arthikamf/am/latest/raw/amc_members.html",
-      "sha256": "da9060e662b6c89de094ba73db7a99b568739703ec2c19c11acd21f2508eca45",
+      "sha256": "7ad8ce77e657acc4e8a2f9ee12c31633541ec98db00d9c397e7ceb80b1031f1c",
       "error": null
     },
     "fund_performance_filters": {
@@ -120,7 +120,7 @@
       "content_type": "application/json",
       "bytes": 2611,
       "saved_path": "arthikamf/am/latest/fund_performance/filters.json",
-      "sha256": "c20d42f147e4ddabdd3d316369fe95898ae199a1c0c62365abb3448f2bff8be5",
+      "sha256": "f702d8f53a4c88ff0de00455d5cb1aedc238d90c6927a76ebed3e1ff452e0bfb",
       "error": null
     },
     "fund_performance_is_holiday": {
