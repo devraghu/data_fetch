@@ -31,6 +31,13 @@ HANDBOOK_SOURCE = "rbi_handbook_table_40_html"
 HANDBOOK_MEMBER = "raw/rbi_handbook_table_40.html"
 FX_SOURCE = "rbi_reference_rate_archive_html"
 FX_MEMBER = "raw/rbi_reference_rate_archive.html"
+
+
+class RbiHandbookNoChanges(ValueError):
+    """The validated handbook has no effective observations in this window."""
+
+    def __init__(self) -> None:
+        super().__init__("RBI_HANDBOOK_NO_CHANGES")
 FX_TASK = TaskKey("fx_rates", "rbi", "local_direct")
 _HANDBOOK_HEADER = (
     "Effective Date",
@@ -260,6 +267,8 @@ def build_handbook_candidate(
                     for rate, cell in zip(_HANDBOOK_RATES, record[1:], strict=True)
                     if cell != "-" and ((rate in {"crr", "slr"}) == (basis == "reserve_ratio"))
                 )
+    if not rows:
+        raise RbiHandbookNoChanges
     return build_package_e_candidate(
         task=POLICY_TASK,
         rows=rows,

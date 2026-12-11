@@ -16,6 +16,7 @@ from market_data.collector import Collector, CollectorError, DateRange, TaskKey,
 from market_data.fixture import FIXTURE_TASK, NavFixture
 from market_data.github_packages import GitHubPackageError, GitHubPackageRemote
 from market_data.packages import PublicationGrant, Publisher, retain_members
+from market_data.package_e_rbi_macro import RbiHandbookNoChanges
 from market_data.publication_test import (
     TEST_RIGHTS_REF,
     TEST_SOURCE_REF,
@@ -53,6 +54,11 @@ def parse_day(value: str) -> date:
 def emit(result: dict[str, object], exit_code: int) -> int:
     print(json.dumps(result, sort_keys=True, separators=(",", ":"), allow_nan=False))
     return exit_code
+
+
+def _stable_error_code(error: BaseException, fallback: str) -> str:
+    match = re.match(r"([A-Z][A-Z0-9_]{0,79})(?::|$)", str(error))
+    return match.group(1) if match is not None else fallback
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -303,14 +309,22 @@ def source(argv: list[str]) -> int:
             write_snapshot_directory(candidate, output)
             result["staged"] = True
         return emit({**result, "state": "prepared", "stage": stage}, 0)
-    except SourcePublicationError as exc:
-        code = str(exc)
-        if not re.fullmatch(r"[A-Z0-9_]{1,80}", code):
-            code = "SOURCE_PUBLICATION_FAILED"
-        return emit({**result, "state": "blocked", "stage": stage, "code": code}, 1)
-    except (ValueError, OSError, RecursionError):
+    except RbiHandbookNoChanges:
         return emit(
-            {**result, "state": "failed", "stage": stage, "code": "SOURCE_OPERATION_FAILED"},
+            {**result, "state": "unchanged", "stage": "collect", "code": "NO_SOURCE_CHANGES"},
+            0,
+        )
+    except SourcePublicationError as exc:
+        code = _stable_error_code(exc, "SOURCE_PUBLICATION_FAILED")
+        return emit({**result, "state": "blocked", "stage": stage, "code": code}, 1)
+    except (ValueError, OSError, RecursionError) as exc:
+        return emit(
+            {
+                **result,
+                "state": "failed",
+                "stage": stage,
+                "code": _stable_error_code(exc, "SOURCE_OPERATION_FAILED"),
+            },
             1,
         )
 

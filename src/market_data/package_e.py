@@ -489,25 +489,64 @@ _OI_STANDARD_CATEGORIES = frozenset(
 )
 
 
-def _participant_oi_totals(rows: Sequence[contract.Document]) -> None:
-    """When all six standard categories and the total exist, their sums must agree."""
-    groups: dict[tuple[str, str, str], dict[str, tuple[int, int]]] = {}
+def _participant_oi_totals(
+    rows: Sequence[contract.Document],
+) -> set[tuple[str, str, str]]:
+    """Check all-category totals and return participant groups with ±1 drift."""
+    groups: dict[tuple[str, str, str], dict[str, contract.Document]] = {}
     for row in rows:
         values = row["values"]
         key = (values["participant"], row["observed"]["start"], row["observed"]["end"])
-        groups.setdefault(key, {})[values["instrument_category"]] = (
-            values["long"],
-            values["short"],
-        )
+        groups.setdefault(key, {})[values["instrument_category"]] = row
+    warning_groups: set[tuple[str, str, str]] = set()
     for categories in groups.values():
         if "total" not in categories or not _OI_STANDARD_CATEGORIES <= categories.keys():
             continue
-        long_total = sum(categories[name][0] for name in _OI_STANDARD_CATEGORIES)
-        short_total = sum(categories[name][1] for name in _OI_STANDARD_CATEGORIES)
-        if (long_total, short_total) != categories["total"]:
+        total_row = categories["total"]
+        total_values = total_row["values"]
+        long_total = sum(
+            categories[name]["values"]["long"] for name in _OI_STANDARD_CATEGORIES
+        )
+        short_total = sum(
+            categories[name]["values"]["short"] for name in _OI_STANDARD_CATEGORIES
+        )
+        drift = (
+            abs(long_total - total_values["long"]),
+            abs(short_total - total_values["short"]),
+        )
+        if any(value > 1 for value in drift):
             raise PackageEError(
                 "PACKAGE_E_OI_TOTAL: summed standard categories must equal the total row"
             )
+        if any(drift):
+            warning_groups.add(
+                (
+                    total_values["participant"],
+                    total_row["observed"]["start"],
+                    total_row["observed"]["end"],
+                )
+            )
+    return warning_groups
+
+
+_OI_TOTAL_DRIFT_ERROR = "PACKAGE_E_OI_TOTAL_DRIFT"
+
+
+def _oi_total_drift_error(count: int, *, sample_ref: str) -> contract.Document:
+    return {
+        "code": _OI_TOTAL_DRIFT_ERROR,
+        "category": "source_quality",
+        "stage": "normalize",
+        "http_code": None,
+        "subprocess_code": None,
+        "retryable": False,
+        "message": (
+            f"{count} participant-OI group(s) had a one-contract composition or total "
+            "difference; affected observations are retained with warning quality"
+        ),
+        "attempt_count": 1,
+        "sample_ref": sample_ref,
+    }
 
 
 # --- Shared row validation ----------------------------------------------------------
@@ -700,7 +739,25 @@ def validate_package_e_rows(
         _remember_dimensions(dimensions, key[:-2], row)
         index[key] = row["revision"]
     if dataset == "flows_participant_oi":
-        _participant_oi_totals(materialized)
+        warning_groups = _participant_oi_totals(materialized)
+        if warning_groups:
+            for row in materialized:
+                values = row["values"]
+                key = (values["participant"], row["observed"]["start"], row["observed"]["end"])
+                if (
+                    key in warning_groups
+                    and values["instrument_category"] == "total"
+                    and row["quality"] != "warning"
+                ):
+                    raise PackageEError(
+                        "PACKAGE_E_OI_TOTAL: tolerated drift must mark the total row warning"
+                    )
+            if not any(
+                error.get("code") == _OI_TOTAL_DRIFT_ERROR for error in manifest["errors"]
+            ):
+                raise PackageEError(
+                    "PACKAGE_E_OI_TOTAL: tolerated drift needs a manifest warning entry"
+                )
     _require_partition_coverage(counts, bounds, populated, ranges, observed)
     return index
 
@@ -786,6 +843,7 @@ class ParticipantOiObservation:
     instrument_category: str
     long_contracts: int
     short_contracts: int
+    quality: str = "passed"
 
 
 @dataclass(frozen=True, slots=True)
@@ -793,6 +851,8 @@ class NseParticipantOiReport:
     day: date
     title: str
     observations: tuple[ParticipantOiObservation, ...]
+    warning_participants: tuple[str, ...] = ()
+    aggregate_warning: bool = False
 
 
 def _read_oi_records(raw: bytes) -> list[list[str]]:
@@ -862,7 +922,7 @@ def _oi_counts(record: Sequence[str]) -> list[int]:
 
 def _oi_row(
     record: Sequence[str], columns: Mapping[str, int]
-) -> tuple[str, dict[str, tuple[int, int]]]:
+) -> tuple[str, dict[str, tuple[int, int]], bool]:
     if len(record) != len(NSE_OI_HEADER):
         raise PackageEError("NSE_OI_ROW_SHAPE: a data row must have exactly the columns")
     label = record[0].strip()
@@ -877,31 +937,42 @@ def _oi_row(
         sum(row[name][0] for name in _OI_STANDARD_CATEGORIES),
         sum(row[name][1] for name in _OI_STANDARD_CATEGORIES),
     )
-    if standard != row["total"]:
+    drift = (abs(standard[0] - row["total"][0]), abs(standard[1] - row["total"][1]))
+    if any(value > 1 for value in drift):
         raise PackageEError(
             "NSE_OI_TOTAL: the six standard categories must sum to the total columns"
         )
-    return label.casefold(), row
+    return label.casefold(), row, any(drift)
 
 
 def _oi_participants(
     records: Sequence[Sequence[str]], header_index: int, columns: Mapping[str, int]
-) -> tuple[dict[str, dict[str, tuple[int, int]]], dict[str, tuple[int, int]] | None]:
+) -> tuple[
+    dict[str, dict[str, tuple[int, int]]],
+    dict[str, tuple[int, int]] | None,
+    set[str],
+    bool,
+]:
     participants: dict[str, dict[str, tuple[int, int]]] = {}
     aggregate: dict[str, tuple[int, int]] | None = None
+    warning_participants: set[str] = set()
+    aggregate_warning = False
     for record in records[header_index + 1 :]:
         if not record:
             continue
-        key, row = _oi_row(record, columns)
+        key, row, has_drift = _oi_row(record, columns)
         if key == "total":
             if aggregate is not None:
                 raise PackageEError("NSE_OI_DUPLICATE: the aggregate Total row appears twice")
             aggregate = row
+            aggregate_warning = has_drift
         elif key in participants:
             raise PackageEError("NSE_OI_DUPLICATE: a participant label appears twice")
         else:
             participants[key] = row
-    return participants, aggregate
+            if has_drift:
+                warning_participants.add(key)
+    return participants, aggregate, warning_participants, aggregate_warning
 
 
 def _require_oi_aggregate(
@@ -946,7 +1017,9 @@ def parse_nse_participant_oi(raw: bytes, *, expected_day: date) -> NseParticipan
         raise PackageEError("NSE_OI_COLUMNS: header names/order do not match the documented report")
     # Numeric columns are offset by one: the header's first column is the label.
     columns = {name: index - 1 for index, name in enumerate(NSE_OI_HEADER)}
-    participants, aggregate = _oi_participants(records, header_index, columns)
+    participants, aggregate, warning_participants, aggregate_warning = _oi_participants(
+        records, header_index, columns
+    )
     if not participants:
         raise PackageEError("NSE_OI_EMPTY: the report has no participant rows")
     if aggregate is not None:
@@ -957,11 +1030,22 @@ def parse_nse_participant_oi(raw: bytes, *, expected_day: date) -> NseParticipan
             instrument_category=category,
             long_contracts=participants[label][category][0],
             short_contracts=participants[label][category][1],
+            quality=(
+                "warning"
+                if label in warning_participants or aggregate_warning
+                else "passed"
+            ),
         )
         for label in sorted(participants)
         for category, _, _ in NSE_OI_CATEGORY_COLUMNS
     )
-    return NseParticipantOiReport(day=title_day, title=title, observations=observations)
+    return NseParticipantOiReport(
+        day=title_day,
+        title=title,
+        observations=observations,
+        warning_participants=tuple(sorted(warning_participants)),
+        aggregate_warning=aggregate_warning,
+    )
 
 
 NSE_PARTICIPANT_OI = TaskKey("flows_participant_oi", "nse", "local_direct")
@@ -996,7 +1080,7 @@ def nse_participant_oi_rows(
             "revision": 0,
             "revision_status": "unknown",
             "data_class": "observed",
-            "quality": "passed",
+            "quality": observation.quality,
             "values": {
                 "participant": observation.participant,
                 "instrument_category": observation.instrument_category,
@@ -1104,6 +1188,17 @@ def build_nse_participant_oi_package(
         raise PackageEError("NSE_OI_REGISTRY: the nse provider must be registry-shaped") from None
     report = parse_nse_participant_oi(raw, expected_day=day)
     rows = nse_participant_oi_rows(report, evidence=sha256(raw).hexdigest(), fetched_at=fetched)
+    total_warning_groups = _participant_oi_totals(rows)
+    if total_warning_groups:
+        for row in rows:
+            values = row["values"]
+            key = (values["participant"], row["observed"]["start"], row["observed"]["end"])
+            if key in total_warning_groups and values["instrument_category"] == "total":
+                row["quality"] = "warning"
+    participant_warning_groups = set(report.warning_participants) | {
+        participant for participant, _, _ in total_warning_groups
+    }
+    oi_warning_count = len(participant_warning_groups) + int(report.aggregate_warning)
     if parent is not None and prior_rows is not None:
         rows = nse_participant_oi_revision_rows(prior_rows, rows)
     members = {
@@ -1162,7 +1257,16 @@ def build_nse_participant_oi_package(
             }
         ],
         "quality": "warning",
-        "errors": [],
+        "errors": (
+            [
+                _oi_total_drift_error(
+                    oi_warning_count,
+                    sample_ref=NSE_OI_RAW_MEMBER,
+                )
+            ]
+            if oi_warning_count
+            else []
+        ),
     }
     if parent is None:
         _baseline_identity(manifest)
@@ -1422,6 +1526,27 @@ def build_package_e_candidate(
     window = requested.fields()
     missing_periods = _missing_periods(missing, window)
     ordered = _ordered_rows(rows, window)
+    oi_warning_groups: set[tuple[str, str, str]] = set()
+    if task.dataset_id == "flows_participant_oi":
+        oi_warning_groups = _participant_oi_totals(ordered)
+        if oi_warning_groups:
+            ordered = [
+                {
+                    **row,
+                    "quality": "warning",
+                }
+                if (
+                    row["values"]["instrument_category"] == "total"
+                    and (
+                        row["values"]["participant"],
+                        row["observed"]["start"],
+                        row["observed"]["end"],
+                    )
+                    in oi_warning_groups
+                )
+                else row
+                for row in ordered
+            ]
     members, member_meta = _evidence_members(raw_members)
     normalized = b"".join(encode(row) + b"\n" for row in ordered)
     members[NORMALIZED_MEMBER] = normalized
@@ -1477,7 +1602,16 @@ def build_package_e_candidate(
             }
         ],
         "quality": "warning",
-        "errors": [],
+        "errors": (
+            [
+                _oi_total_drift_error(
+                    len(oi_warning_groups),
+                    sample_ref=NORMALIZED_MEMBER,
+                )
+            ]
+            if oi_warning_groups
+            else []
+        ),
     }
     _link_manifest_identity(manifest, kind, parent)
     validate_package_e_rows(manifest, ordered, registry)

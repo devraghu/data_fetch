@@ -68,8 +68,15 @@ from market_data.mf_scheme_identity_package import (
     default_tigzig_scheme_master_window,
     verify_tigzig_scheme_master_candidate,
 )
-from market_data.package_e import NORMALIZED_MEMBER, rows_from_jsonl
-from market_data.package_e_run import collect_candidate
+from market_data.package_e import (
+    NORMALIZED_MEMBER,
+    NSE_OI_HEADER,
+    build_nse_participant_oi_package,
+    rows_from_jsonl,
+    verify_nse_participant_oi_package,
+)
+from market_data.package_e_institutional import FII_DII_URL, build_groww_cash_candidate
+from market_data.package_e_run import build_retained_candidate, collect_candidate
 from market_data.packages import encode
 from market_data.sgb_cashflow_package import (
     SGB_CASHFLOW_SEED_COMMIT,
@@ -89,6 +96,7 @@ from market_data.sgb_master_package import (
     RBI_SGB_MASTER_SOURCE_REF as RBI_SGB_MASTER_PROJECTION_SOURCE_REF,
 )
 from market_data.source_publication import (
+    PUBLIC_HTML_EVIDENCE_LANES,
     SOURCE_GRANTS,
     SOURCE_LANES,
     SourcePublicationError,
@@ -522,6 +530,24 @@ def test_tigzig_master_is_identity_only_and_rebuilds_from_csv() -> None:
         verify_tigzig_scheme_master_candidate(candidate.manifest, tampered, REGISTRY)
 
 
+def test_tigzig_master_accepts_extra_trailing_source_column() -> None:
+    lines = _tigzig_scheme_master_fixture().decode().splitlines()
+    raw = ("\n".join([lines[0] + ",source", *(line + ",latest" for line in lines[1:])]) + "\n").encode()
+    timestamp = datetime(2026, 12, 5, tzinfo=ZoneInfo("Asia/Kolkata"))
+    candidate = build_tigzig_scheme_master_candidate(
+        raw,
+        requested=default_tigzig_scheme_master_window(date(2026, 12, 5)),
+        fetched_at=timestamp,
+        created_at=timestamp,
+        collector_commit="b" * 40,
+        registry=REGISTRY,
+    )
+    verify_tigzig_scheme_master_candidate(candidate.manifest, candidate.members, REGISTRY)
+    rows = rows_from_jsonl(candidate.members[NORMALIZED_MEMBER])
+    assert len(rows) == 2
+    assert all("source" not in row["values"] for row in rows)
+
+
 def test_tigzig_master_is_current_snapshot_only_and_collector_dispatches(
     tmp_path: Path,
 ) -> None:
@@ -621,6 +647,22 @@ def test_nse_sgb_quotes_default_window_is_one_local_session() -> None:
     )
 
 
+def test_equity_eod_windows_avoid_requesting_the_incomplete_current_session() -> None:
+    from market_data.package_e_run import default_collection_window
+
+    today = date(2026, 12, 4)  # Friday
+    before_close = datetime(2026, 12, 4, 9, 0, tzinfo=UTC)  # 14:30 IST
+    after_close = datetime(2026, 12, 4, 11, 0, tzinfo=UTC)  # 16:30 IST
+    for lane in ("nse_equity_eod", "bse_equity_eod", "nse_sgb_quotes"):
+        assert default_collection_window(lane, today, now=before_close) == DateRange(
+            date(2026, 12, 3), date(2026, 12, 3)
+        )
+        assert default_collection_window(lane, today, now=after_close) == DateRange(today, today)
+        assert default_collection_window(lane, date(2026, 12, 6)) == DateRange(
+            date(2026, 12, 4), date(2026, 12, 4)
+        )
+
+
 def test_nsdl_fpi_and_fred_cpi_have_automated_current_windows() -> None:
     today = date(2026, 12, 4)
     assert not SOURCE_LANES["nsdl_fpi"].document_id_required
@@ -628,6 +670,60 @@ def test_nsdl_fpi_and_fred_cpi_have_automated_current_windows() -> None:
     assert default_source_window("fred_cpi", today) == DateRange(
         date(2026, 11, 1), date(2026, 11, 30)
     )
+
+
+def test_nsdl_candidate_accepts_partial_current_calendar_year() -> None:
+    raw = b"""<html><body>
+<table><tr><td>FPI Net Investment Details (Calendar Year)</td><td>
+Year: <select name="listYear"><option selected="selected">2026</option></select>
+</td></tr></table>
+<table>
+<tr><td>&nbsp;</td><td><b>Monthly FPI Net Investments (Calendar Year - 2026)</b></td>
+<td>Currency: INR</td></tr>
+<tr><td>Calendar Year</td><td>INR Crores</td></tr>
+<tr><td>Equity</td><td>Debt</td><td>Hybrid</td><td>Mutual Funds</td>
+<td>Alternative Investment Funds(AIFs)</td><td>Total</td></tr>
+<tr><td>Equity</td><td>Debt-General Limit</td><td>Debt-VRR</td><td>Debt-FAR</td>
+<td>Hybrid</td><td>Equity</td><td>Debt</td><td>Hybrid</td><td>Solution Oriented</td>
+<td>Other</td><td>AIF</td></tr>
+<tr><td>January</td><td>-1000</td><td>100</td><td>20</td><td>30</td><td>5</td>
+<td>10</td><td>4</td><td>2</td><td>1</td><td>0</td><td>3</td><td>-825</td></tr>
+<tr><td>February</td><td>2000</td><td>-50</td><td>-20</td><td>10</td><td>0</td>
+<td>5</td><td>3</td><td>1</td><td>0</td><td>2</td><td>1</td><td>1952</td></tr>
+<tr><td>March **</td><td>500</td><td>25</td><td>5</td><td>5</td><td>0</td>
+<td>2</td><td>1</td><td>0</td><td>0</td><td>1</td><td>0</td><td>539</td></tr>
+<tr><td>Total - 2026</td><td>1500</td><td>75</td><td>5</td><td>45</td><td>5</td>
+<td>17</td><td>8</td><td>3</td><td>1</td><td>3</td><td>4</td><td>1666</td></tr>
+<tr><td colspan="11">** up to 20 Mar 2026</td></tr>
+</table></body></html>"""
+    window = DateRange(date(2026, 1, 1), date(2026, 12, 31))
+    candidate = build_retained_candidate(
+        raw,
+        lane="nsdl_fpi",
+        window=window,
+        fetched_at=datetime(2026, 3, 21, tzinfo=UTC),
+        collector_commit="b" * 40,
+        registry=REGISTRY,
+    )
+    expected = candidate.manifest["partitions"][0]["expected_range"]
+    assert expected == {"start": "2026-01-01", "end": "2026-03-31"}
+
+
+def test_yahoo_backed_lanes_use_bounded_60_day_recovery_windows() -> None:
+    from market_data.package_e_run import default_collection_window
+
+    expected = DateRange(date(2024, 1, 1), date(2024, 2, 29))
+    for lane in (
+        "usd_inr",
+        "eur_inr",
+        "gbp_inr",
+        "jpy_inr",
+        "gold_futures_proxy",
+        "silver_futures_proxy",
+        "gold_purity_proxy",
+        "silver_purity_proxy",
+    ):
+        assert default_collection_window(lane, date(2024, 3, 1)) == expected
 
 
 def test_corporate_action_defaults_are_current_date_anchored_and_bounded() -> None:
@@ -1029,7 +1125,7 @@ def test_rbi_sgb_master_publishes_sanitized_rbi_notification_projections(
     notification_url = "https://www.rbi.org.in/Scripts/NotificationUser.aspx?Id=1234"
     index_raw = (
         b"<html><body><table><tr><td>Sovereign Gold Bond Scheme</td></tr>"
-        b"<tr><td><a href='https://www.rbi.org.in/Scripts/NotificationUser.aspx?Id=1234'>"
+        b"<tr><td><a href='https://rbi.org.in/Scripts/NotificationUser.aspx?Id=1234&amp;Mode=0'>"
         b"Jan 01, 2024 Sovereign Gold Bond Scheme 2023-24 Series III</a></td></tr>"
         b"</table></body></html>"
     )
@@ -2040,6 +2136,24 @@ def test_nse_equity_master_transport_allows_only_the_fixed_csv() -> None:
         )
 
 
+def test_fii_dii_transport_allows_only_the_current_nse_in_json_route() -> None:
+    hosts = frozenset({"www.nseindia.in"})
+    assert (
+        _trusted_host(
+            FII_DII_URL,
+            hosts,
+            package_e_query="nse_fiidii_cash",
+        )
+        == "www.nseindia.in"
+    )
+    for url in (
+        FII_DII_URL + "?other=1",
+        FII_DII_URL.replace("www.nseindia.in", "www.nseindia.com"),
+    ):
+        with pytest.raises(FetchError, match="UNTRUSTED_URL"):
+            _trusted_host(url, hosts, package_e_query="nse_fiidii_cash")
+
+
 def test_trendlyne_collector_runs_on_offline_fixtures(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2070,22 +2184,10 @@ def test_trendlyne_collector_runs_on_offline_fixtures(
         def close(self):
             return None
 
-    scheme_listing = json.dumps(
-        {
-            "body": {
-                "tableData": [
-                    [
-                        {
-                            "url": "/mutual-fund/nav/1234/sample-scheme/",
-                            "scheme_code": "1001",
-                            "isin": None,
-                            "pk": 1234,
-                        }
-                    ]
-                ]
-            }
-        }
-    ).encode()
+    stable_url = "https://trendlyne.com/mutual-fund/nav/1235/stable-scheme/"
+    stable_page = trendlyne_page_html().replace(b'"pk": 1234', b'"pk": 1235').replace(
+        b'"scheme_code": "1001"', b'"scheme_code": "1002"'
+    )
     fixtures = {
         TRENDLYNE_AMC_URL: (
             (
@@ -2095,10 +2197,42 @@ def test_trendlyne_collector_runs_on_offline_fixtures(
             ),
             "text/html",
         ),
-        TRENDLYNE_SCHEME_URL: (trendlyne_page_html(), "text/html"),
+        stable_url: (stable_page, "text/html"),
     }
-    for _tab, query_template in TRENDLYNE_TAB_QUERY_TEMPLATES.items():
+    for index, (_tab, query_template) in enumerate(TRENDLYNE_TAB_QUERY_TEMPLATES.items()):
         url = "https://trendlyne.com/mutual-fund/getMFdata/?" + query_template.format(amc_id=101)
+        ambiguous_seed = (
+            {
+                "url": "/mutual-fund/nav/5678/ambiguous-scheme/",
+                "scheme_code": "1001",
+                "isin": None,
+                "pk": 5678,
+            }
+            if index == 1
+            else {
+                "url": "/mutual-fund/nav/1234/sample-scheme/",
+                "scheme_code": "1001",
+                "isin": None,
+                "pk": 1234,
+            }
+        )
+        scheme_listing = json.dumps(
+            {
+                "body": {
+                    "tableData": [
+                        [ambiguous_seed],
+                        [
+                            {
+                                "url": "/mutual-fund/nav/1235/stable-scheme/",
+                                "scheme_code": "1002",
+                                "isin": None,
+                                "pk": 1235,
+                            }
+                        ],
+                    ]
+                }
+            }
+        ).encode()
         fixtures[url] = (scheme_listing, "application/json")
     calls = []
 
@@ -2120,7 +2254,13 @@ def test_trendlyne_collector_runs_on_offline_fixtures(
     assert set(calls) == set(fixtures)
     assert len(calls) == len(TRENDLYNE_TAB_QUERY_TEMPLATES) + 2
     verify_trendlyne_profile_candidate(candidate.manifest, candidate.members, REGISTRY)
-    assert rows_from_jsonl(candidate.members[NORMALIZED_MEMBER])[0]["values"]["manager"] is None
+    rows = rows_from_jsonl(candidate.members[NORMALIZED_MEMBER])
+    assert len(rows) == 1 and rows[0]["subject"]["key"] == "1002"
+    assert any(
+        error["code"] == "TRENDLYNE_AMBIGUOUS_SCHEME_CODES_SKIPPED"
+        for error in candidate.manifest["errors"]
+    )
+    assert "https://trendlyne.com/mutual-fund/nav/5678/ambiguous-scheme/" not in calls
 
 
 def test_amfi_benchmark_collector_uses_only_fixed_offline_fixtures(tmp_path: Path) -> None:
@@ -2248,6 +2388,7 @@ def test_snapshot_identity_ignores_fetch_and_creation_timestamps() -> None:
 
 
 def test_public_candidate_rejects_ungranted_task_and_html() -> None:
+    assert PUBLIC_HTML_EVIDENCE_LANES == frozenset({"groww_cash_flows", "rbi_reference_fx"})
     original = candidate()
     wrong_task = json.loads(encode(original.manifest))
     wrong_task["provider_id"] = "unlisted-provider"
@@ -2266,6 +2407,185 @@ def test_public_candidate_rejects_ungranted_task_and_html() -> None:
             lane="amfi_nav",
             registry=REGISTRY,
         )
+
+
+def test_only_operator_approved_html_evidence_lanes_publish():
+    fetched = datetime(2026, 12, 4, 12, tzinfo=UTC)
+    groww_raw = (
+        b'<script id="__NEXT_DATA__" type="application/json">'
+        b'{"props":{"pageProps":{"initialData":[{"date":"2026-12-04",'
+        b'"fii":{"grossBuy":"10","grossSell":"6","netBuySell":"4"},'
+        b'"dii":{"grossBuy":"5","grossSell":"8","netBuySell":"-3"}}]}}}'
+        b"</script>"
+    )
+    day = date(2026, 12, 4)
+    groww = build_groww_cash_candidate(
+        groww_raw,
+        requested=DateRange(day, day),
+        fetched_at=fetched,
+        created_at=fetched,
+        collector_commit="b" * 40,
+        registry=REGISTRY,
+    )
+    assert (
+        public_candidate(groww, lane="groww_cash_flows", registry=REGISTRY).manifest[
+            "classification"
+        ]
+        == "public_eligible"
+    )
+
+    rbi_raw = (
+        "<table><tr><td>Date</td><td>USD (INR / 1 USD)</td><td>GBP (INR / 1 GBP)</td>"
+        "<td>EUR (INR / 1 EUR)</td><td>JPY (INR / 100 JPY)</td></tr>"
+        "<tr><td>04/12/2026</td><td>90.00</td><td></td><td></td><td></td></tr></table>"
+    ).encode()
+    rbi = build_retained_candidate(
+        rbi_raw,
+        lane="rbi_reference_fx",
+        window=DateRange(day, day),
+        fetched_at=fetched,
+        collector_commit="b" * 40,
+        registry=REGISTRY,
+    )
+    assert (
+        public_candidate(rbi, lane="rbi_reference_fx", registry=REGISTRY).manifest[
+            "classification"
+        ]
+        == "public_eligible"
+    )
+
+
+def test_participant_oi_one_contract_drift_has_one_warning_group_and_larger_drift_fails():
+    day = date(2026, 11, 19)
+    output = io.StringIO(newline="")
+    writer = csv.writer(output, lineterminator="\n")
+    writer.writerow(NSE_OI_HEADER)
+    counts = ["0"] * (len(NSE_OI_HEADER) - 1)
+    counts[0] = "1"
+    counts[-2] = "2"
+    writer.writerow(["FII", *counts])
+    raw = (
+        b"Participant wise Open Interest (no. of contracts) in Equity Derivatives as on Nov 19\n"
+        b' 2026""\n'
+        + output.getvalue().encode()
+    )
+    fetched = datetime(2026, 11, 20, tzinfo=UTC)
+    candidate = build_nse_participant_oi_package(
+        raw,
+        day=day,
+        fetched_at=fetched,
+        created_at=fetched,
+        collector_commit="b" * 40,
+        registry=REGISTRY,
+    )
+    assert candidate.manifest["errors"][0]["code"] == "PACKAGE_E_OI_TOTAL_DRIFT"
+    assert candidate.manifest["errors"][0]["message"].startswith(
+        "1 participant-OI group(s)"
+    )
+    rows = rows_from_jsonl(candidate.members[NORMALIZED_MEMBER])
+    assert rows and all(row["quality"] == "warning" for row in rows)
+    verify_nse_participant_oi_package(candidate.manifest, candidate.members, REGISTRY)
+
+    too_much_drift = counts.copy()
+    too_much_drift[-2] = "3"
+    invalid_output = io.StringIO(newline="")
+    invalid_writer = csv.writer(invalid_output, lineterminator="\n")
+    invalid_writer.writerow(NSE_OI_HEADER)
+    invalid_writer.writerow(["FII", *too_much_drift])
+    invalid_raw = raw.split(b"Client Type", 1)[0] + invalid_output.getvalue().encode()
+    with pytest.raises(ValueError, match="NSE_OI_TOTAL"):
+        build_nse_participant_oi_package(
+            invalid_raw,
+            day=day,
+            fetched_at=fetched,
+            created_at=fetched,
+            collector_commit="b" * 40,
+            registry=REGISTRY,
+        )
+
+
+def test_rbi_handbook_window_with_only_no_change_cells_is_unchanged():
+    from market_data.package_e_rbi_macro import RbiHandbookNoChanges
+
+    header = [
+        ["(Per cent)"],
+        [
+            "Effective Date",
+            "Bank Rate",
+            "Fix Range LAF Rates",
+            "Standing Deposit Facility Rate",
+            "Marginal Standing Facility Rate",
+            "Cash Reserve Ratio",
+            "Statutory Liquidity Ratio",
+        ],
+        ["Repo", "Reverse Repo"],
+        [str(index) for index in range(1, 9)],
+    ]
+
+    def table(rows):
+        return "<table>" + "".join(
+            "<tr>" + "".join(f"<td>{cell}</td>" for cell in row) + "</tr>"
+            for row in rows
+        ) + "</table>"
+
+    raw = (
+        table([*header, ["05-12-2025", "-", "-", "-", "-", "-", "-", "-"]])
+        + table([*header, ["Notes : 1. - : Indicates no change."]])
+    ).encode()
+    with pytest.raises(RbiHandbookNoChanges, match="RBI_HANDBOOK_NO_CHANGES"):
+        build_retained_candidate(
+            raw,
+            lane="rbi_handbook_policy",
+            window=DateRange(date(2025, 12, 1), date(2025, 12, 31)),
+            fetched_at=datetime(2025, 12, 6, tzinfo=UTC),
+            collector_commit="b" * 40,
+            registry=REGISTRY,
+        )
+
+
+def test_cli_maps_rbi_handbook_no_changes_to_unchanged(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from market_data import cli
+    from market_data.package_e_rbi_macro import RbiHandbookNoChanges
+
+    def no_changes(*_args, **_kwargs):
+        raise RbiHandbookNoChanges
+
+    monkeypatch.setattr(cli, "collect_source", no_changes)
+    monkeypatch.setattr(cli, "collector_commit", lambda: "b" * 40)
+    status = cli.source(
+        ["--lane", "rbi_handbook_policy", "--start", "2026-12-01", "--end", "2026-12-04"]
+    )
+    assert status == 0
+    result = json.loads(capsys.readouterr().out)
+    assert (result["state"], result["stage"], result["code"]) == (
+        "unchanged",
+        "collect",
+        "NO_SOURCE_CHANGES",
+    )
+
+
+def test_cli_preserves_stable_collection_error_code(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from market_data import cli
+
+    def known_failure(*_args, **_kwargs):
+        raise ValueError("NSE_OI_TOTAL: one-contract drift exceeds tolerance")
+
+    monkeypatch.setattr(cli, "collect_source", known_failure)
+    monkeypatch.setattr(cli, "collector_commit", lambda: "b" * 40)
+    status = cli.source(
+        ["--lane", "amfi_nav", "--start", "2026-12-01", "--end", "2026-12-04"]
+    )
+    assert status == 1
+    result = json.loads(capsys.readouterr().out)
+    assert (result["state"], result["stage"], result["code"]) == (
+        "failed",
+        "fetch",
+        "NSE_OI_TOTAL",
+    )
 
 
 @pytest.mark.parametrize("checkout_state", ["dirty", "wrong-branch", "untrusted-origin"])

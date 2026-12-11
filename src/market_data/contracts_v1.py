@@ -581,26 +581,51 @@ def _private_evidence_members(doc: Document) -> None:
             "ZIP evidence is scoped to a granted NSE source",
         )
     if any(item["content_type"] == "text/html" for item in doc["members"]):
-        require(
-            (
-                dataset
-                in {"flows_fpi_monthly", "sgb_master", "sgb_events", "policy_rates", "rates_10y"}
-                or (dataset == "fx_rates" and doc["provider_id"] == "rbi")
-                or (
+        html_source_allowed = (
+            dataset
+            in {"flows_fpi_monthly", "sgb_master", "sgb_events", "policy_rates", "rates_10y"}
+            or (dataset == "fx_rates" and doc["provider_id"] == "rbi")
+            or (
+                dataset == "flows_cash"
+                and doc["source_ref"] == "groww_cash_dashboard_html"
+                and doc["provider_id"] == "groww"
+            )
+        )
+        private_html = (
+            doc["classification"] == "private_market" and doc["delivery_host"] == "local"
+        )
+        public_html_grant = (
+            doc["classification"] == "public_eligible"
+            and doc["delivery_host"] == "github"
+            and (
+                (
                     dataset == "flows_cash"
-                    and doc["source_ref"] == "groww_cash_dashboard_html"
                     and doc["provider_id"] == "groww"
+                    and doc["source_ref"] == "groww_cash_dashboard_html"
+                )
+                or (
+                    dataset == "fx_rates"
+                    and doc["provider_id"] == "rbi"
+                    and doc["source_ref"] == "rbi_reference_rate_archive_html"
                 )
             )
-            and doc["classification"] == "private_market"
-            and doc["delivery_host"] == "local"
+        )
+        require(
+            html_source_allowed
+            and (
+                private_html
+                or (
+                    public_html_grant
+                    and dataset in {"flows_cash", "fx_rates"}
+                )
+            )
             and acquisition == "local_direct"
             and all(
                 item["role"] == "raw"
                 for item in doc["members"]
                 if item["content_type"] == "text/html"
             ),
-            "HTML evidence is private and never a normalized member",
+            "HTML evidence requires an exact source grant and a raw-only member role",
         )
 
 

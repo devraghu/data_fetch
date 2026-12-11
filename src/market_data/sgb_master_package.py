@@ -40,7 +40,8 @@ RBI_SGB_INDEX_MEMBER = "raw/rbi_sgb_notification_index.json"
 RBI_SGB_INDEX_SCHEMA = "rbi_sgb_notification_index_projection_v1"
 RBI_SGB_NOTIFICATION_SCHEMA = "rbi_sgb_notification_projection_v1"
 _RBI_NOTIFICATION_URL = re.compile(
-    r"https://www\.rbi\.org\.in/Scripts/NotificationUser\.aspx\?Id=([1-9][0-9]{0,7})\Z",
+    r"https://(?:www\.)?rbi\.org\.in/Scripts/NotificationUser\.aspx\?"
+    r"Id=([1-9][0-9]{0,7})(?:&Mode=0)?\Z",
     re.IGNORECASE,
 )
 _DIGEST = re.compile(r"[0-9a-f]{64}\Z")
@@ -109,15 +110,23 @@ def _fixed_notification_url(document_id: str) -> str:
 
 def _validate_entry_url(entry: RbiSgbIndexEntry) -> str:
     match = _RBI_NOTIFICATION_URL.fullmatch(entry.url)
+    parsed = urlsplit(entry.url)
+    try:
+        query = parse_qs(parsed.query, strict_parsing=True)
+    except ValueError:
+        raise CollectorError("RBI_SGB_MASTER_INDEX_LINK") from None
     if (
         entry.kind != "notification"
         or match is None
         or entry.document_id != match.group(1)
-        or (parsed := urlsplit(entry.url)).hostname != RBI_SGB_HOST
+        or parsed.hostname not in {RBI_SGB_HOST, "rbi.org.in"}
         or parsed.username is not None
         or parsed.password is not None
         or parsed.fragment
-        or parse_qs(parsed.query, strict_parsing=True) != {"Id": [match.group(1)]}
+        or query not in (
+            {"Id": [match.group(1)]},
+            {"Id": [match.group(1)], "Mode": ["0"]},
+        )
     ):
         raise CollectorError("RBI_SGB_MASTER_INDEX_LINK")
     return match.group(1)

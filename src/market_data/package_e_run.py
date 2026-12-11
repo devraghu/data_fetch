@@ -3,7 +3,7 @@
 from calendar import monthrange
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import TypedDict
 
@@ -289,7 +289,7 @@ class SgbQuoteWindowCollection:
 
 def rolling_recovery_window(end: date | None = None, *, days: int = 30) -> DateRange:
     """Return a bounded trailing calendar window for scheduled recovery overlap."""
-    if type(days) is not int or not 1 <= days <= 30:
+    if type(days) is not int or not 1 <= days <= 60:
         raise ValueError("PACKAGE_E_RECOVERY_WINDOW")
     end = datetime.now(UTC).date() if end is None else end
     if type(end) is not date:
@@ -317,20 +317,32 @@ _ROLLING_LANES = (
 )
 
 
-def default_collection_window(lane: str, today: date) -> DateRange:
+def default_collection_window(
+    lane: str, today: date, *, now: datetime | None = None
+) -> DateRange:
     """Choose current snapshots or bounded recent windows for daily collection."""
     yesterday = today - timedelta(days=1)
+    if type(today) is not date or (
+        now is not None and (not isinstance(now, datetime) or now.utcoffset() is None)
+    ):
+        raise ValueError("PACKAGE_E_COLLECTION_TIME")
+    if lane in {"nse_equity_eod", "bse_equity_eod", "nse_sgb_quotes"}:
+        session = today
+        if session.weekday() >= 5:
+            while session.weekday() >= 5:
+                session -= timedelta(days=1)
+        elif now is not None and now.astimezone(ZoneInfo("Asia/Kolkata")).time() < time(16, 0):
+            session -= timedelta(days=1)
+            while session.weekday() >= 5:
+                session -= timedelta(days=1)
+        return DateRange(session, session)
     if lane in {
-        "nse_equity_eod",
-        "bse_equity_eod",
         "nse_equity_master",
         "amfi_scheme_master",
         "amfi_benchmark_map",
         "trendlyne_profiles",
         "trendlyne_ter",
     }:
-        return DateRange(today, today)
-    if lane == "nse_sgb_quotes":
         return DateRange(today, today)
     if lane == "nse_participant_oi":
         session = yesterday
@@ -370,7 +382,14 @@ def default_collection_window(lane: str, today: date) -> DateRange:
     if lane in {"nse_cash_flows", "groww_cash_flows", "tigzig_fpi_daily"}:
         return rolling_recovery_window(today)
     if lane in _ROLLING_LANES:
-        return rolling_recovery_window(yesterday)
+        yahoo_lanes = {
+            "usd_inr",
+            "eur_inr",
+            "gbp_inr",
+            "jpy_inr",
+            *BULLION_PROXY_LANES,
+        }
+        return rolling_recovery_window(yesterday, days=60 if lane in yahoo_lanes else 30)
     last_month = today.replace(day=1) - timedelta(days=1)
     if lane in {"fred_cpi", "mospi_cpi"}:
         return DateRange(last_month.replace(day=1), last_month)
@@ -1336,11 +1355,19 @@ def _build_document(
             fetched_at=fetched_at,
             **common,
         )
-    if (
-        window is not None
-        and candidate.manifest["partitions"][0]["expected_range"] != window.fields()
-    ):
-        raise ValueError("PACKAGE_E_DOCUMENT_WINDOW")
+    if window is not None:
+        expected = candidate.manifest["partitions"][0]["expected_range"]
+        actual_start = date.fromisoformat(expected["start"])
+        actual_end = date.fromisoformat(expected["end"])
+        if lane == "nsdl_fpi":
+            if (
+                actual_start != window.start
+                or actual_end > window.end
+                or window.start.year != window.end.year
+            ):
+                raise ValueError("PACKAGE_E_DOCUMENT_WINDOW")
+        elif expected != window.fields():
+            raise ValueError("PACKAGE_E_DOCUMENT_WINDOW")
     return candidate
 
 

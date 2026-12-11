@@ -27,7 +27,7 @@ jobs:
       contents: write
     strategy:
       fail-fast: false
-      max-parallel: 4
+      max-parallel: 1
       matrix:
         include:
           - { lane: amfi_nav, cadence: daily }

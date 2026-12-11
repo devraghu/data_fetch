@@ -107,6 +107,7 @@ _DISCOVERY_FIELDS = {
     "schemes",
     "rejected_rows",
 }
+_DISCOVERY_FIELDS_WITH_AMBIGUOUS = _DISCOVERY_FIELDS | {"ambiguous_rows"}
 _FAILED_FIELDS = {
     "schema_version",
     "kind",
@@ -522,6 +523,7 @@ def _parse_index(
         "tab": tab,
         "schemes": [seeds[key] for key in sorted(seeds)],
         "rejected_rows": rejected,
+        "ambiguous_rows": 0,
     }
     return record, list(seeds.values())
 
@@ -781,7 +783,7 @@ def _validate_page_projection(value: object) -> dict[str, object]:
 def _validate_discovery_projection(value: object) -> dict[str, object]:
     if (
         type(value) is not dict
-        or set(value) != _DISCOVERY_FIELDS
+        or set(value) not in (_DISCOVERY_FIELDS, _DISCOVERY_FIELDS_WITH_AMBIGUOUS)
         or type(value["schema_version"]) is not int
         or value["schema_version"] != 1
         or value["kind"] != "discovery"
@@ -796,6 +798,8 @@ def _validate_discovery_projection(value: object) -> dict[str, object]:
         or len(value["schemes"]) > _MAX_SCHEMES
         or type(value["rejected_rows"]) is not int
         or not 0 <= value["rejected_rows"] <= _MAX_SCHEMES
+        or type(value.get("ambiguous_rows", 0)) is not int
+        or not 0 <= value.get("ambiguous_rows", 0) <= _MAX_SCHEMES
     ):
         raise CollectorError("TRENDLYNE_PROJECTION_INVALID")
     parsed = urlsplit(value["source_url"])
@@ -1505,6 +1509,18 @@ def build_trendlyne_candidate(
                 "invalid identity or route",
             )
         )
+    ambiguous_index_rows = sum(
+        count for item in discoveries if type(count := item.get("ambiguous_rows", 0)) is int
+    )
+    if ambiguous_index_rows:
+        errors.append(
+            _error(
+                "TRENDLYNE_AMBIGUOUS_SCHEME_CODES_SKIPPED",
+                "coverage",
+                f"{ambiguous_index_rows} conflicting scheme-index row(s) were skipped "
+                "rather than selecting an ambiguous identity",
+            )
+        )
     if lane == "trendlyne_profiles":
         errors.append(
             _error(
@@ -1752,6 +1768,7 @@ def collect_trendlyne_candidate(
     }
     discovery_records: list[dict[str, object]] = []
     seed_sources: dict[str, tuple[dict[str, object], dict[str, object]]] = {}
+    ambiguous_codes: set[str] = set()
     failed_pages: list[dict[str, object]] = []
     stop_discovery = False
     for amc in amcs:
@@ -1799,13 +1816,34 @@ def collect_trendlyne_candidate(
                 tab=tab,
                 fetched_at=receipt.fetched_at,
             )
-            discovery_records.append(discovery)
+            ambiguous_here: set[str] = set()
             for seed in seeds:
                 code = str(seed["scheme_code"])
+                if code in ambiguous_codes:
+                    ambiguous_here.add(code)
+                    continue
                 prior = seed_sources.get(code)
                 if prior is not None and prior[0] != seed:
-                    raise CollectorError("TRENDLYNE_SCHEME_INDEX_AMBIGUOUS")
+                    ambiguous_codes.add(code)
+                    seed_sources.pop(code, None)
+                    ambiguous_here.add(code)
+                    for earlier in discovery_records:
+                        schemes = earlier["schemes"]
+                        if any(item["scheme_code"] == code for item in schemes):
+                            earlier["schemes"] = [
+                                item for item in schemes if item["scheme_code"] != code
+                            ]
+                            earlier["ambiguous_rows"] = (
+                                int(earlier.get("ambiguous_rows", 0)) + 1
+                            )
+                    continue
                 seed_sources.setdefault(code, (seed, discovery))
+            if ambiguous_here:
+                discovery["schemes"] = [
+                    item for item in discovery["schemes"] if item["scheme_code"] not in ambiguous_here
+                ]
+                discovery["ambiguous_rows"] = len(ambiguous_here)
+            discovery_records.append(discovery)
             if len(seed_sources) > _MAX_SCHEMES:
                 raise CollectorError("TRENDLYNE_SCHEME_COUNT_LIMIT")
         if stop_discovery:

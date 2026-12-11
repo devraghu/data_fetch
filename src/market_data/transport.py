@@ -570,6 +570,12 @@ _PACKAGE_E_QUERY: dict[str, tuple[str, str | re.Pattern[str], re.Pattern[str], s
         re.compile(r""),
         "text/csv",
     ),
+    "nse_fiidii_cash": (
+        "www.nseindia.in",
+        "/api/fiidiiTradeReact",
+        re.compile(r""),
+        "application/json",
+    ),
     "tigzig_scheme_master": (
         "api.tigzig.com",
         "/mf/v1/download",

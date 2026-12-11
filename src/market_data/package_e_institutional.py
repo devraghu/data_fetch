@@ -284,7 +284,7 @@ def _validate_fii_dii_window(requested: DateRange) -> None:
 
 # --- NSE FII/DII cash report (ING1.27) ----------------------------------------------
 
-FII_DII_HOST = "www.nseindia.com"
+FII_DII_HOST = "www.nseindia.in"
 FII_DII_URL = f"https://{FII_DII_HOST}/api/fiidiiTradeReact"
 FII_DII_BYTES_LIMIT = 256 * 1024
 FII_DII_RECORD_LIMIT = 4_096
@@ -595,7 +595,7 @@ def fetch_fii_dii_cash_report(
     """Retain one report only if its documented JSON shape parses.
 
     One unauthenticated request through the existing bounded transport: the
-    fixed ``www.nseindia.com`` host, no query string, no credentials, no
+    fixed ``www.nseindia.in`` host, no query string, no credentials, no
     retries or redirects. A retained receipt is evidence, not acceptance.
     """
 
@@ -609,6 +609,7 @@ def fetch_fii_dii_cash_report(
         validate=validate,
         timeout=timeout,
         total_timeout=max(timeout, 20.0),
+        package_e_query="nse_fiidii_cash",
     )
 
 

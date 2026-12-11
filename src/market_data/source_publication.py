@@ -28,6 +28,7 @@ OPERATOR_RIGHTS_REF = "operator_confirmed_stage1_publication_2026_11_20"
 _SNAPSHOT_PREFIX = "source-"
 _TIMESTAMP_FIELDS = ("created_at", "fetched_at")
 _NORMALIZED_MEMBER = "normalized/observations.jsonl"
+PUBLIC_HTML_EVIDENCE_LANES = frozenset({"groww_cash_flows", "rbi_reference_fx"})
 
 
 class SourcePublicationError(ValueError):
@@ -352,43 +353,45 @@ def validate_data_checkout(repo: Path) -> Path:
 def default_source_window(lane: str, today: date | None = None) -> DateRange:
     if lane not in SOURCE_LANES:
         raise SourcePublicationError("SOURCE_LANE_NOT_ALLOWED")
+    collection_now: datetime | None = None
     if today is None:
-        today = (
-            datetime.now(ZoneInfo("Asia/Kolkata")).date()
-            if lane
-            in {
-                "amfi_nav",
-                "amfi_scheme_master",
-                "tigzig_scheme_master",
-                "amfi_aum",
-                "amfi_benchmark_map",
-                "trendlyne_profiles",
-                "trendlyne_ter",
-                "trendlyne_holdings",
-                "nse_equity_master",
-                "nse_equity_eod",
-                "bse_equity_eod",
-                "nse_corporate_actions",
-                "bse_corporate_actions",
-                "nse_index_price",
-                "nse_index_volatility",
-                "nse_sgb_quotes",
-                "nse_participant_oi",
-                "nifty50_gross_tri",
-                "nifty50_net_tri",
-                "nsdl_fpi",
-                "rbi_sgb_master",
-                "equity_lifecycle_events",
-                "rates_short_tenor",
-            }
-            else datetime.now(UTC).date()
-        )
+        if lane in {"nse_equity_eod", "bse_equity_eod", "nse_sgb_quotes"}:
+            collection_now = datetime.now(ZoneInfo("Asia/Kolkata"))
+            today = collection_now.date()
+        else:
+            today = (
+                datetime.now(ZoneInfo("Asia/Kolkata")).date()
+                if lane
+                in {
+                    "amfi_nav",
+                    "amfi_scheme_master",
+                    "tigzig_scheme_master",
+                    "amfi_aum",
+                    "amfi_benchmark_map",
+                    "trendlyne_profiles",
+                    "trendlyne_ter",
+                    "trendlyne_holdings",
+                    "nse_equity_master",
+                    "nse_corporate_actions",
+                    "bse_corporate_actions",
+                    "nse_index_price",
+                    "nse_index_volatility",
+                    "nse_participant_oi",
+                    "nifty50_gross_tri",
+                    "nifty50_net_tri",
+                    "nsdl_fpi",
+                    "rbi_sgb_master",
+                    "equity_lifecycle_events",
+                    "rates_short_tenor",
+                }
+                else datetime.now(UTC).date()
+            )
     if lane == "amfi_nav":
         return DateRange(today - timedelta(days=29), today)
     try:
         from market_data.package_e_run import default_collection_window
 
-        return default_collection_window(lane, today)
+        return default_collection_window(lane, today, now=collection_now)
     except ValueError:
         raise SourcePublicationError("SOURCE_DATE_RANGE_REQUIRED") from None
 
@@ -469,7 +472,10 @@ def public_candidate(
         raise SourcePublicationError("PUBLICATION_GRANT_REQUIRED")
     if manifest.get("kind") != "baseline" or manifest.get("parent_id") is not None:
         raise SourcePublicationError("SOURCE_BASELINE_REQUIRED")
-    if any(member.get("content_type") == "text/html" for member in manifest.get("members", [])):
+    contains_html = any(
+        member.get("content_type") == "text/html" for member in manifest.get("members", [])
+    )
+    if contains_html and lane not in PUBLIC_HTML_EVIDENCE_LANES:
         raise SourcePublicationError("RAW_HTML_NOT_PUBLIC_ELIGIBLE")
 
     try:

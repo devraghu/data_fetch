@@ -54,6 +54,7 @@ _COLUMNS = (
     "nav_date",
     "nav",
 )
+_OPTIONAL_SOURCE_COLUMNS = ("source",)
 
 
 def default_tigzig_scheme_master_window(today: date) -> DateRange:
@@ -126,7 +127,11 @@ def _read_csv(raw: bytes) -> list[dict[str, str]]:
         reader = csv.DictReader(
             StringIO(raw.decode("utf-8-sig"), newline=""), strict=True
         )
-        if reader.fieldnames != list(_COLUMNS):
+        fieldnames = reader.fieldnames
+        if fieldnames not in (
+            list(_COLUMNS),
+            [*_COLUMNS, *_OPTIONAL_SOURCE_COLUMNS],
+        ):
             raise CollectorError("TIGZIG_SCHEME_MASTER_HEADER")
         rows: list[dict[str, str]] = []
         seen: set[str] = set()
@@ -134,10 +139,10 @@ def _read_csv(raw: bytes) -> list[dict[str, str]]:
             if (
                 source is None
                 or None in source
-                or any(value is None for value in source.values())
+                or any(source.get(key) is None for key in _COLUMNS)
             ):
                 raise CollectorError("TIGZIG_SCHEME_MASTER_ROW_SHAPE")
-            row = {key: value.strip() for key, value in source.items()}
+            row = {key: source[key].strip() for key in _COLUMNS}
             code = row["scheme_code"]
             if not _SCHEME_CODE.fullmatch(code) or code in seen:
                 raise CollectorError("TIGZIG_SCHEME_MASTER_SCHEME_CODE")
