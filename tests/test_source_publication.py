@@ -3846,6 +3846,62 @@ def test_bse_equity_eod_normalizes_octet_stream_udiff_bhavcopy(tmp_path: Path) -
     assert normalized["values"]["close"] == "103.50"
 
 
+def test_bse_equity_eod_retries_transient_404_then_accepts_valid_report(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from market_data.equity_eod_package import _UDIFF_HEADER
+
+    monkeypatch.setattr(
+        "market_data.equity_eod_package._BSE_REPORT_RETRY_DELAY_SECONDS", 0.0
+    )
+    day = date(2026, 12, 14)
+    row = {name: "" for name in _UDIFF_HEADER}
+    row.update(
+        TradDt=day.isoformat(),
+        BizDt=day.strftime("%d-%b-%Y").upper(),
+        Sgmt="CM",
+        Src="BSE",
+        FinInstrmTp="STK",
+        FinInstrmId="500002",
+        ISIN="INE000A01001",
+        TckrSymb="TEST",
+        SctySrs="EQ",
+        OpnPric="100.00",
+        HghPric="105.00",
+        LwPric="99.00",
+        ClsPric="103.50",
+        TtlTradgVol="1200",
+    )
+    output = io.StringIO(newline="")
+    writer = csv.writer(output, lineterminator="\n")
+    writer.writerow(_UDIFF_HEADER)
+    writer.writerow(row[name] for name in _UDIFF_HEADER)
+    calls: list[tuple[str, dict[str, str]]] = []
+    valid = _single_response_transport(
+        output.getvalue().encode(), "application/octet-stream", calls
+    )
+    transient = _single_response_transport(b"not found", "text/html", calls, status=404)
+    attempts = 0
+
+    def transport(url: str, headers, timeout: float):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            return transient(url, headers, timeout)
+        return valid(url, headers, timeout)
+
+    candidate = collect_candidate(
+        BlobStore(tmp_path),
+        lane="bse_equity_eod",
+        window=DateRange(day, day),
+        collector_commit="b" * 40,
+        registry=REGISTRY,
+        open_response=transport,
+    )
+    assert len(calls) == 2
+    assert candidate.manifest["partitions"][0]["observed_count"] == 1
+
+
 @pytest.mark.parametrize(
     ("status", "content_type", "body"),
     [
@@ -3854,8 +3910,11 @@ def test_bse_equity_eod_normalizes_octet_stream_udiff_bhavcopy(tmp_path: Path) -
     ],
 )
 def test_bse_equity_eod_keeps_non_session_html_explicitly_unavailable(
-    tmp_path: Path, status: int, content_type: str, body: bytes
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: int, content_type: str, body: bytes
 ) -> None:
+    monkeypatch.setattr(
+        "market_data.equity_eod_package._BSE_REPORT_RETRY_DELAY_SECONDS", 0.0
+    )
     day = date(2026, 12, 12)
     calls: list[tuple[str, dict[str, str]]] = []
     with pytest.raises(CollectorError, match="EQUITY_EOD_NO_USABLE_REPORTS"):
@@ -3869,5 +3928,5 @@ def test_bse_equity_eod_keeps_non_session_html_explicitly_unavailable(
                 body, content_type, calls, status=status
             ),
         )
-    assert len(calls) == 1
+    assert len(calls) == 3
     assert any(f"{day:%Y%m%d}" in url for url, _headers in calls)

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import csv
 import re
+import time
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -51,6 +52,8 @@ _DECIMAL = re.compile(r"-?(?:0|[1-9][0-9]{0,37})(?:\.[0-9]{1,38})?")
 _RAW_LIMIT = 64 * 1024**2
 _ROW_LIMIT = 100_000
 _MAX_DAYS = 30
+_BSE_REPORT_ATTEMPTS = 3
+_BSE_REPORT_RETRY_DELAY_SECONDS = 1.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -425,6 +428,7 @@ def _error(
     category: str,
     http_code: int | None = None,
     retryable: bool = False,
+    attempt_count: int = 1,
 ) -> dict[str, object]:
     return {
         "code": code,
@@ -434,7 +438,7 @@ def _error(
         "subprocess_code": None,
         "retryable": retryable,
         "message": f"{day.isoformat()} exchange report unavailable or unusable",
-        "attempt_count": 1,
+        "attempt_count": attempt_count,
         "sample_ref": None,
     }
 
@@ -515,6 +519,37 @@ def _fetch_report(
     )
 
 
+class _ReportFetchError(Exception):
+    def __init__(self, error: FetchError, attempts: int):
+        super().__init__(str(error))
+        self.error = error
+        self.attempts = attempts
+
+
+def _bse_report_transient(error: FetchError) -> bool:
+    code = str(error)
+    if code == "CONTENT_TYPE":
+        return True
+    return code == "UPSTREAM_STATUS" and error.status in {404, 502, 503, 504}
+
+
+def _fetch_report_with_retry(
+    store: BlobStore,
+    exchange: str,
+    day: date,
+    open_response: OpenResponse,
+) -> tuple[tuple[bytes, str, _Report, datetime, bool, bool], int]:
+    attempts = _BSE_REPORT_ATTEMPTS if exchange == "BSE" else 1
+    for attempt in range(1, attempts + 1):
+        try:
+            return _fetch_report(store, exchange, day, open_response), attempt
+        except FetchError as error:
+            if exchange != "BSE" or attempt >= attempts or not _bse_report_transient(error):
+                raise _ReportFetchError(error, attempt) from error
+            time.sleep(_BSE_REPORT_RETRY_DELAY_SECONDS * attempt)
+    raise AssertionError("unreachable")
+
+
 def _collect_reports(
     store: BlobStore,
     exchange: str,
@@ -524,8 +559,8 @@ def _collect_reports(
     collection = _ReportCollection.empty()
     for index, day in enumerate(requested_days):
         try:
-            raw, media, report, fetched_at, archive, legacy = _fetch_report(
-                store, exchange, day, open_response
+            (raw, media, report, fetched_at, archive, legacy), _attempts = (
+                _fetch_report_with_retry(store, exchange, day, open_response)
             )
             collection.raw_members[_raw_path(exchange, day, archive=archive, legacy=legacy)] = (
                 raw,
@@ -552,7 +587,8 @@ def _collect_reports(
                         category="coverage",
                     )
                 )
-        except FetchError as exc:
+        except _ReportFetchError as failure:
+            exc = failure.error
             collection.missing.add(day)
             collection.errors.append(
                 _error(
@@ -562,6 +598,7 @@ def _collect_reports(
                     category="transport",
                     http_code=exc.status,
                     retryable=exc.retryable,
+                    attempt_count=failure.attempts,
                 )
             )
             if exc.status in {401, 403, 429} or exc.retryable:
