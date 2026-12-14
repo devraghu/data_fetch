@@ -199,7 +199,7 @@ def investing_page_response(
         or target.fragment
     ):
         raise FetchError("UNTRUSTED_URL")
-    with _investing_response(url, headers, timeout, _INVESTING_PAGE_RESPONSE_LIMIT) as response:
+    with _cffi_response(url, headers, timeout, _INVESTING_PAGE_RESPONSE_LIMIT) as response:
         yield response
 
 
@@ -215,14 +215,15 @@ def investing_history_response(
         "Referer": "https://www.investing.com/",
         "domain-id": "www",
     }
-    with _investing_response(url, request_headers, timeout, 512 * 1024) as response:
+    with _cffi_response(url, request_headers, timeout, 512 * 1024) as response:
         yield response
 
 
 @contextmanager
-def _investing_response(
+def _cffi_response(
     url: str, headers: Mapping[str, str], timeout: float, limit: int
 ) -> Iterator[Response]:
+    """Stream a bounded public response with a documented Chrome TLS profile."""
     from curl_cffi import requests as cffi_requests
 
     deadline = time.monotonic() + timeout
@@ -285,6 +286,40 @@ def _investing_response(
     finally:
         interrupter.cancel()
         response.close()
+
+
+TRENDLYNE_HOST = "trendlyne.com"
+_TRENDLYNE_RESPONSE_LIMIT = 16 * 1024**2
+
+
+@contextmanager
+def trendlyne_response(
+    url: str, headers: Mapping[str, str], timeout: float
+) -> Iterator[Response]:
+    """Fetch a Trendlyne public page with a browser TLS/HTTP profile.
+
+    The provider fronts its public pages with AWS WAF. A plain HTTP client is
+    challenged even for a fixed, public navigation request. This transport uses
+    the same documented Chrome profile as the Investing.com lane, adds only
+    non-secret browser navigation headers, retains no cookies, and never
+    attempts to solve or bypass a served challenge. A challenge response is
+    surfaced as ``UPSTREAM_CHALLENGE`` by the transfer checks.
+    """
+    target = urlsplit(url)
+    if (
+        target.scheme != "https"
+        or target.hostname != TRENDLYNE_HOST
+        or target.netloc != TRENDLYNE_HOST
+        or not target.path.startswith("/")
+        or target.fragment
+    ):
+        raise FetchError("UNTRUSTED_URL")
+    request_headers = dict(headers) | {
+        "Accept-Language": "en-US,en;q=0.9",
+        "Referer": "https://trendlyne.com/",
+    }
+    with _cffi_response(url, request_headers, timeout, _TRENDLYNE_RESPONSE_LIMIT) as response:
+        yield response
 
 
 _DEFAULT_HTTP = https_response
@@ -726,6 +761,9 @@ def _trusted_host(
 def _check_response(
     response: Response, media: str, limit: int, offset: int, expected: Blob | None, etag: str | None
 ) -> int | None:
+    waf_action = (response.getheader("x-amzn-waf-action") or "").strip().lower()
+    if response.status not in {200, 206} and waf_action in {"captcha", "challenge"}:
+        raise FetchError("UPSTREAM_CHALLENGE", status=response.status)
     if response.status not in {200, 206}:
         delay = _retry_after(response)
         limited = response.status == 403 and (

@@ -201,6 +201,7 @@ from market_data.transport import (
     https_response,
     investing_history_response,
     investing_page_response,
+    trendlyne_response,
 )
 from market_data.trendlyne_metadata_package import (
     TRENDLYNE_HOLDINGS_SOURCE_REF,
@@ -806,13 +807,14 @@ def collect_candidate(
             open_response=open_response,
         )
     if lane in {"trendlyne_profiles", "trendlyne_ter", "trendlyne_holdings"}:
+        transport = trendlyne_response if open_response is https_response else open_response
         return collect_trendlyne_candidate(
             store,
             lane,
             window,
             collector_commit=collector_commit,
             registry=registry,
-            open_response=open_response,
+            open_response=transport,
         )
     if lane == "nse_sgb_quotes":
         if window.start != window.end:

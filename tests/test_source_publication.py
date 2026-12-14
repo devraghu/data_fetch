@@ -113,8 +113,10 @@ from market_data.source_publication import (
 )
 from market_data.transport import (
     TRENDLYNE_TAB_QUERY_TEMPLATES,
+    Downloader,
     FetchError,
     _trusted_host,
+    trendlyne_response,
 )
 from market_data.trendlyne_metadata_package import (
     TRENDLYNE_PROJECTION_MEMBER,
@@ -2250,6 +2252,118 @@ def test_trendlyne_transport_allows_only_fixed_dynamic_routes() -> None:
     ]:
         with pytest.raises(FetchError, match="UNTRUSTED_URL"):
             _trusted_host(url, hosts, package_e_query=route)
+
+
+def test_trendlyne_transport_uses_chrome_profile_without_credentials(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from curl_cffi import requests
+
+    calls: dict[str, object] = {}
+
+    class Response:
+        status_code = 200
+        headers = {}
+
+        def iter_content(self, **_kwargs):
+            return iter((b"public-page",))
+
+        def close(self):
+            return None
+
+    def fake_get(url: str, **kwargs):
+        calls["url"] = url
+        calls.update(kwargs)
+        return Response()
+
+    monkeypatch.setattr(requests, "get", fake_get)
+    with trendlyne_response(TRENDLYNE_SCHEME_URL, {"Accept": "text/html"}, 5) as response:
+        assert response.read1(64) == b"public-page"
+
+    assert calls["url"] == TRENDLYNE_SCHEME_URL
+    assert calls["impersonate"] == "chrome"
+    assert calls["allow_redirects"] is False
+    headers = calls["headers"]
+    assert headers["Accept"] == "text/html"
+    assert headers["Referer"] == "https://trendlyne.com/"
+    assert not {"Cookie", "Authorization", "Proxy-Authorization"} & set(headers)
+    with pytest.raises(FetchError, match="UNTRUSTED_URL"):
+        with trendlyne_response("https://example.test/mutual-fund/nav/1/x/", {}, 5):
+            pass
+
+
+def test_trendlyne_waf_challenge_is_not_retried_as_success(tmp_path: Path) -> None:
+    class Challenge:
+        status = 405
+
+        def getheader(self, name: str):
+            return "captcha" if name.lower() == "x-amzn-waf-action" else None
+
+        def read1(self, _size: int):
+            return b""
+
+        def close(self):
+            return None
+
+    def open_challenge(*_args, **_kwargs):
+        from contextlib import contextmanager
+
+        @contextmanager
+        def opened():
+            yield Challenge()
+
+        return opened()
+
+    downloader = Downloader(
+        BlobStore(tmp_path),
+        frozenset({"trendlyne.com"}),
+        open_response=open_challenge,
+    )
+    with pytest.raises(FetchError, match="UPSTREAM_CHALLENGE") as error:
+        downloader.fetch(
+            TRENDLYNE_SCHEME_URL,
+            "text/html",
+            limit=1024,
+            validate=lambda _path: None,
+            package_e_query="trendlyne_scheme_page",
+        )
+    assert error.value.status == 405
+    assert not error.value.retryable
+
+
+def test_trendlyne_collection_uses_default_chrome_transport(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from market_data import package_e_run
+
+    sentinel = lambda *_args, **_kwargs: None
+    seen: dict[str, object] = {}
+    monkeypatch.setattr(package_e_run, "trendlyne_response", sentinel)
+
+    def collect(_store, _lane, _window, **kwargs):
+        seen.update(kwargs)
+        return None
+
+    monkeypatch.setattr(package_e_run, "collect_trendlyne_candidate", collect)
+    window = DateRange(date(2026, 12, 14), date(2026, 12, 14))
+    collect_candidate(
+        BlobStore(tmp_path),
+        lane="trendlyne_profiles",
+        window=window,
+        collector_commit="a" * 40,
+        registry=REGISTRY,
+    )
+    assert seen["open_response"] is sentinel
+    custom = lambda *_args, **_kwargs: None
+    collect_candidate(
+        BlobStore(tmp_path),
+        lane="trendlyne_profiles",
+        window=window,
+        collector_commit="a" * 40,
+        registry=REGISTRY,
+        open_response=custom,
+    )
+    assert seen["open_response"] is custom
 
 
 def test_nse_equity_master_transport_allows_only_the_fixed_csv() -> None:

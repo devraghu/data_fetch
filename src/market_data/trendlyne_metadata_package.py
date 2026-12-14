@@ -1808,7 +1808,7 @@ def collect_trendlyne_candidate(
                         "scheme_code": None,
                     }
                 )
-                if exc.status in {401, 403, 429}:
+                if exc.status in {401, 403, 429} or str(exc) == "UPSTREAM_CHALLENGE":
                     stop_discovery = True
                     break
                 continue
@@ -1871,6 +1871,8 @@ def collect_trendlyne_candidate(
             break
 
     if not seed_sources:
+        if any(item.get("error_code") == "UPSTREAM_CHALLENGE" for item in discovery_records):
+            raise CollectorError("TRENDLYNE_UPSTREAM_CHALLENGE")
         raise CollectorError("TRENDLYNE_SCHEME_INDEX_EMPTY")
     pages: list[dict[str, object]] = []
     for code in sorted(seed_sources, key=lambda value: (int(value), value)):
@@ -1898,7 +1900,7 @@ def collect_trendlyne_candidate(
                     "tab": discovery["tab"],
                 }
             )
-            if exc.status in {401, 403, 429}:
+            if exc.status in {401, 403, 429} or str(exc) == "UPSTREAM_CHALLENGE":
                 break
             continue
         raw = store.verify(receipt.blob).read_bytes()
@@ -1913,6 +1915,8 @@ def collect_trendlyne_candidate(
         )
 
     if not pages:
+        if any(item.get("error_code") == "UPSTREAM_CHALLENGE" for item in failed_pages):
+            raise CollectorError("TRENDLYNE_UPSTREAM_CHALLENGE")
         raise CollectorError("TRENDLYNE_SCHEME_PAGES_EMPTY")
     projections: list[Mapping[str, object]] = [
         amc_index,
