@@ -34,7 +34,7 @@ from market_data.transport import (
 )
 
 NSE_CORPORATE_ACTIONS_TASK = TaskKey("corporate_actions", "nse", "github")
-BSE_CORPORATE_ACTIONS_TASK = TaskKey("corporate_actions", "bse", "github")
+BSE_CORPORATE_ACTIONS_TASK = TaskKey("corporate_actions", "bse", "local_direct")
 NSE_CORPORATE_ACTIONS_SOURCE_REF = "nse_corporate_actions_api_json"
 BSE_CORPORATE_ACTIONS_SOURCE_REF = "bse_corporate_actions_forthcoming_json"
 NSE_CORPORATE_ACTIONS_MAPPING_VERSION = "nse_corporate_actions_api_v1"
@@ -377,6 +377,7 @@ def _observation(
     action: Mapping[str, Any],
     *,
     provider: str,
+    acquisition_route: str,
     evidence: str,
     fetched_at: datetime,
     registry: contract.Document,
@@ -387,7 +388,7 @@ def _observation(
         "schema_version": 1,
         "dataset_id": "corporate_actions",
         "provider_id": provider,
-        "acquisition_route": "github",
+        "acquisition_route": acquisition_route,
         "subject": action["subject"],
         "provider_key": f"action_{digest[:40]}",
         "observation_key": f"action_{digest[:40]}",
@@ -524,6 +525,7 @@ def _build_candidate(
         _observation(
             action,
             provider=task.provider_id,
+            acquisition_route=task.acquisition_route,
             evidence=evidence,
             fetched_at=fetched_at,
             registry=registry,

@@ -346,7 +346,7 @@ def init_data_checkout(tmp_path: Path) -> Path:
 
 def test_source_lane_allowlist_and_grants_are_fixed() -> None:
     assert len(SOURCE_LANES) == 46
-    assert len(SOURCE_GRANTS) == 36
+    assert len(SOURCE_GRANTS) == 35
     assert SOURCE_LANES["amfi_scheme_master"].task.acquisition_route == "github"
     assert SOURCE_LANES["tigzig_scheme_master"].task.fields() == {
         "dataset_id": "mf_scheme_master",
@@ -370,7 +370,16 @@ def test_source_lane_allowlist_and_grants_are_fixed() -> None:
         "provider_id": "nse",
         "acquisition_route": "github",
     }
-    assert SOURCE_LANES["bse_corporate_actions"].task.fields()["provider_id"] == "bse"
+    assert SOURCE_LANES["bse_corporate_actions"].task.fields() == {
+        "dataset_id": "corporate_actions",
+        "provider_id": "bse",
+        "acquisition_route": "local_direct",
+    }
+    assert SOURCE_LANES["bse_corporate_actions"].local_only is True
+    assert all(
+        grant.task != SOURCE_LANES["bse_corporate_actions"].task
+        for grant in SOURCE_GRANTS
+    )
     for lane in ("nse_index_price", "nse_index_volatility"):
         assert SOURCE_LANES[lane].task.fields() == {
             "dataset_id": "index_price",
@@ -1613,9 +1622,12 @@ def test_bse_corporate_actions_keep_forthcoming_rows_outside_query_window(
     request_member = candidate.members[BSE_CORPORATE_ACTIONS_REQUEST_MEMBER]
     assert json.loads(request_member)["query_window"] == requested.fields()
     assert candidate.members[BSE_CORPORATE_ACTIONS_RAW_MEMBER] == raw
-    public = public_candidate(candidate, lane="bse_corporate_actions", registry=REGISTRY)
-    verify_corporate_actions_candidate(public.manifest, public.members, REGISTRY)
-    assert public.manifest["provider_id"] == "bse"
+    verify_corporate_actions_candidate(candidate.manifest, candidate.members, REGISTRY)
+    assert candidate.manifest["acquisition_route"] == "local_direct"
+    assert candidate.manifest["delivery_host"] == "local"
+    assert candidate.manifest["classification"] == "private_market"
+    with pytest.raises(SourcePublicationError, match="SOURCE_LANE_LOCAL_ONLY"):
+        public_candidate(candidate, lane="bse_corporate_actions", registry=REGISTRY)
 
 
 @pytest.mark.parametrize(
@@ -2376,11 +2388,16 @@ def test_trendlyne_collection_uses_default_chrome_transport(
     assert seen["open_response"] is custom
 
 
-def test_workflow_matrix_excludes_local_only_trendlyne_lanes() -> None:
+def test_workflow_matrix_excludes_local_only_lanes() -> None:
     workflow = (
         Path(__file__).resolve().parents[1] / ".github/workflows/market-data-current.yml"
     ).read_text(encoding="utf-8")
-    for lane in ("trendlyne_profiles", "trendlyne_ter", "trendlyne_holdings"):
+    for lane in (
+        "bse_corporate_actions",
+        "trendlyne_profiles",
+        "trendlyne_ter",
+        "trendlyne_holdings",
+    ):
         assert f"lane: {lane}" not in workflow
 
 

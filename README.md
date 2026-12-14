@@ -178,13 +178,16 @@ or publication of this evidence to other repositories. Preserve NSDL
 attribution. The permission is not a downstream data license or evidence of
 historical completeness.
 
-### Local-only Trendlyne lanes
+### Local-only source lanes
 
-`trendlyne_profiles`, `trendlyne_ter` and `trendlyne_holdings` are local-only
-lanes. They are excluded from `market-data-current.yml` and from public
-publication grants because Trendlyne's AWS WAF blocks GitHub-hosted runner
-egress and public redistribution rights remain unqualified. The collector
-respects `trendlyne.com/robots.txt` (`Crawl-delay: 1`) and uses the documented
+`bse_corporate_actions`, `trendlyne_profiles`, `trendlyne_ter` and
+`trendlyne_holdings` are local-only lanes. They are excluded from
+`market-data-current.yml` and from public publication grants because provider
+edge controls block GitHub-hosted runner egress: BSE's `api.bseindia.com`
+returns an Akamai `403 Access Denied`, and Trendlyne returns an AWS WAF
+CAPTCHA. Trendlyne public redistribution rights also remain unqualified. BSE
+actions remain forthcoming metadata only. The Trendlyne collector respects
+`trendlyne.com/robots.txt` (`Crawl-delay: 1`) and uses the documented
 Chrome-profile transport; a challenge is reported as `UPSTREAM_CHALLENGE` and
 is never solved or bypassed. Run `market-data source` with `--lane <lane>` and
 `--output-dir <dir>` to stage a private local snapshot for direct ingestion by

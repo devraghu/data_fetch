@@ -148,7 +148,7 @@ SOURCE_LANES: dict[str, SourceLane] = {
         "corporate_actions",
         "bse",
         "bse_corporate_actions_forthcoming_json",
-        acquisition_route="github",
+        local_only=True,
     ),
     "nse_index_price": _lane(
         "index_price",
