@@ -9,10 +9,12 @@ from __future__ import annotations
 
 import csv
 import re
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
+from functools import partial
 from hashlib import sha256
 from io import BytesIO, StringIO
 from pathlib import Path
@@ -23,7 +25,7 @@ from market_data.artifacts import BlobStore
 from market_data.collector import CandidatePackage, CollectorError, DateRange, TaskKey
 from market_data.package_e import NORMALIZED_MEMBER, build_package_e_candidate, rows_from_jsonl
 from market_data.packages import encode
-from market_data.transport import Downloader, FetchError, OpenResponse, https_response
+from market_data.transport import Downloader, FetchError, OpenResponse, Response, https_response
 
 NSE_EQUITY_EOD_TASK = TaskKey("equity_eod", "nse", "github")
 BSE_EQUITY_EOD_TASK = TaskKey("equity_eod", "bse", "github")
@@ -437,6 +439,41 @@ def _error(
     }
 
 
+class _BseCsvResponse:
+    """Present BSE's octet-stream bhavcopy body to the strict CSV transfer checks."""
+
+    def __init__(self, response: Response):
+        self._response = response
+        self.status = response.status
+
+    def getheader(self, name: str) -> str | None:
+        value = self._response.getheader(name)
+        if (
+            name.lower() == "content-type"
+            and value is not None
+            and value.split(";", 1)[0].strip().lower() == "application/octet-stream"
+        ):
+            return "text/csv"
+        return value
+
+    def read1(self, size: int) -> bytes:
+        return self._response.read1(size)
+
+    def close(self) -> None:
+        self._response.close()
+
+
+@contextmanager
+def _bse_csv_response(
+    open_response: OpenResponse,
+    url: str,
+    headers: Mapping[str, str],
+    timeout: float,
+) -> Iterator[Response]:
+    with open_response(url, headers, timeout) as response:
+        yield _BseCsvResponse(response)
+
+
 def _fetch_report(
     store: BlobStore,
     exchange: str,
@@ -455,7 +492,10 @@ def _fetch_report(
         csv_bytes = _single_csv(raw) if use_archive else raw
         _parse_report(csv_bytes, exchange, expected_day, legacy_nse=use_legacy)
 
-    receipt = Downloader(store, frozenset({host}), open_response=open_response).fetch(
+    transport: OpenResponse = (
+        partial(_bse_csv_response, open_response) if exchange == "BSE" else open_response
+    )
+    receipt = Downloader(store, frozenset({host}), open_response=transport).fetch(
         url,
         media,
         limit=_RAW_LIMIT,

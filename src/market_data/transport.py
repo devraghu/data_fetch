@@ -588,7 +588,7 @@ _PACKAGE_E_QUERY: dict[str, tuple[str, str | re.Pattern[str], re.Pattern[str], s
         "api.mospi.gov.in",
         "/api/cpi/getCPIData",
         re.compile(
-            r"base_year=2024&limit=1&month_code=(?:[1-9]|1[0-2])&sector_code=3"
+            r"base_year=2024&limit=10&month_code=(?:[1-9]|1[0-2])&sector_code=3"
             r"&series=Current&state_code=1&year=20[0-9]{2}"
         ),
         "application/json",

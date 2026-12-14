@@ -1055,7 +1055,7 @@ def _collect_mospi_cpi(
     params = urlencode(
         dict(
             base_year="2024",
-            limit="1",
+            limit="10",
             month_code=str(month_window.start.month),
             sector_code="3",
             series="Current",

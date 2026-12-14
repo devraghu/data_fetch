@@ -3662,3 +3662,212 @@ def test_equity_lifecycle_bounds_empty_windows_and_indexed_date_fallback() -> No
     )
     row = rows_from_jsonl(candidate.members[NORMALIZED_MEMBER])[0]
     assert row["values"]["event"]["effective_from"] == "2026-11-25"
+
+
+def _single_response_transport(
+    body: bytes,
+    content_type: str,
+    calls: list[tuple[str, dict[str, str]]],
+    *,
+    status: int = 200,
+):
+    class FixtureResponse:
+        def __init__(self) -> None:
+            self.status = status
+            self.body = body
+            self.content = body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+        def getheader(self, name: str):
+            if name == "Content-Type":
+                return content_type
+            if name == "Content-Length":
+                return str(len(self.content))
+            return None
+
+        def read1(self, size: int) -> bytes:
+            chunk, self.body = self.body[:size], self.body[size:]
+            return chunk
+
+        def close(self) -> None:
+            return None
+
+    def open_fixture(url: str, headers, _timeout):
+        calls.append((url, dict(headers)))
+        return FixtureResponse()
+
+    return open_fixture
+
+
+def test_mospi_cpi_requests_official_minimum_page_and_parses_general_row(
+    tmp_path: Path,
+) -> None:
+    from market_data.package_e_macro import MOSPI_CPI_SOURCE_REF
+
+    index = "110.06"
+    payload = {
+        "data": [
+            {
+                "base_year": "2024",
+                "series": "Current",
+                "year": "2026",
+                "month": "October",
+                "state": "All India",
+                "sector": "Combined",
+                "division": "CPI (General)",
+                "group": None,
+                "class": None,
+                "sub_class": None,
+                "item": None,
+                "code": None,
+                "index": index,
+                "inflation": "6.09",
+                "imputation": None,
+            },
+            {
+                "base_year": "2024",
+                "series": "Current",
+                "year": "2026",
+                "month": "October",
+                "state": "All India",
+                "sector": "Combined",
+                "division": "Food and beverages",
+                "group": None,
+                "class": None,
+                "sub_class": None,
+                "item": None,
+                "code": "01",
+                "index": "112.78",
+                "inflation": None,
+                "imputation": None,
+            },
+        ],
+        "meta_data": {"total": 2},
+        "msg": "Data fetched successfully",
+        "statusCode": True,
+    }
+    calls: list[tuple[str, dict[str, str]]] = []
+    transport = _single_response_transport(
+        json.dumps(payload).encode(),
+        "application/json; charset=utf-8",
+        calls,
+    )
+    candidate = collect_candidate(
+        BlobStore(tmp_path),
+        lane="mospi_cpi",
+        window=DateRange(date(2026, 10, 1), date(2026, 10, 31)),
+        collector_commit="b" * 40,
+        registry=REGISTRY,
+        open_response=transport,
+    )
+    assert len(calls) == 1
+    url, headers = calls[0]
+    assert url == (
+        "https://api.mospi.gov.in/api/cpi/getCPIData?"
+        "base_year=2024&limit=10&month_code=10&sector_code=3"
+        "&series=Current&state_code=1&year=2026"
+    )
+    assert headers.get("Accept") == "application/json"
+    assert _trusted_host(
+        url, frozenset({"api.mospi.gov.in"}), package_e_query="mospi_cpi"
+    ) == "api.mospi.gov.in"
+    with pytest.raises(FetchError, match="UNTRUSTED_URL"):
+        _trusted_host(
+            url.replace("limit=10", "limit=1"),
+            frozenset({"api.mospi.gov.in"}),
+            package_e_query="mospi_cpi",
+        )
+    assert candidate.manifest["source_ref"] == MOSPI_CPI_SOURCE_REF
+    assert candidate.manifest["provider_id"] == "mospi"
+    assert candidate.manifest["partitions"][0]["observed_count"] == 1
+    row = rows_from_jsonl(candidate.members[NORMALIZED_MEMBER])[0]
+    assert row["observed"] == {"start": "2026-10-01", "end": "2026-10-31"}
+    assert row["values"]["value"] == index
+
+
+def test_bse_equity_eod_normalizes_octet_stream_udiff_bhavcopy(tmp_path: Path) -> None:
+    from market_data.equity_eod_package import (
+        BSE_EQUITY_EOD_SOURCE_REF,
+        _UDIFF_HEADER,
+    )
+
+    day = date(2026, 12, 3)
+    row = {name: "" for name in _UDIFF_HEADER}
+    row.update(
+        TradDt=day.isoformat(),
+        BizDt=day.strftime("%d-%b-%Y").upper(),
+        Sgmt="CM",
+        Src="BSE",
+        FinInstrmTp="STK",
+        FinInstrmId="500002",
+        ISIN="INE000A01001",
+        TckrSymb="TEST",
+        SctySrs="EQ",
+        OpnPric="100.00",
+        HghPric="105.00",
+        LwPric="99.00",
+        ClsPric="103.50",
+        TtlTradgVol="1200",
+    )
+    output = io.StringIO(newline="")
+    writer = csv.writer(output, lineterminator="\n")
+    writer.writerow(_UDIFF_HEADER)
+    writer.writerow(row[name] for name in _UDIFF_HEADER)
+    calls: list[tuple[str, dict[str, str]]] = []
+    transport = _single_response_transport(
+        output.getvalue().encode(),
+        "application/octet-stream",
+        calls,
+    )
+    candidate = collect_candidate(
+        BlobStore(tmp_path),
+        lane="bse_equity_eod",
+        window=DateRange(day, day),
+        collector_commit="b" * 40,
+        registry=REGISTRY,
+        open_response=transport,
+    )
+    assert len(calls) == 1
+    assert calls[0][0] == (
+        "https://www.bseindia.com/download/BhavCopy/Equity/"
+        "BhavCopy_BSE_CM_0_0_0_20261203_F_0000.CSV"
+    )
+    assert candidate.manifest["source_ref"] == BSE_EQUITY_EOD_SOURCE_REF
+    assert candidate.manifest["provider_id"] == "bse"
+    assert candidate.manifest["partitions"][0]["observed_count"] == 1
+    normalized = rows_from_jsonl(candidate.members[NORMALIZED_MEMBER])[0]
+    assert normalized["provider_id"] == "bse"
+    assert normalized["values"]["exchange"] == "BSE"
+    assert normalized["values"]["close"] == "103.50"
+
+
+@pytest.mark.parametrize(
+    ("status", "content_type", "body"),
+    [
+        (200, "text/html; charset=utf-8", b"<!DOCTYPE html><html><body>non-session</body></html>"),
+        (404, "text/html; charset=utf-8", b"not found"),
+    ],
+)
+def test_bse_equity_eod_keeps_non_session_html_explicitly_unavailable(
+    tmp_path: Path, status: int, content_type: str, body: bytes
+) -> None:
+    day = date(2026, 12, 12)
+    calls: list[tuple[str, dict[str, str]]] = []
+    with pytest.raises(CollectorError, match="EQUITY_EOD_NO_USABLE_REPORTS"):
+        collect_candidate(
+            BlobStore(tmp_path),
+            lane="bse_equity_eod",
+            window=DateRange(day, day),
+            collector_commit="b" * 40,
+            registry=REGISTRY,
+            open_response=_single_response_transport(
+                body, content_type, calls, status=status
+            ),
+        )
+    assert len(calls) == 1
+    assert any(f"{day:%Y%m%d}" in url for url, _headers in calls)
