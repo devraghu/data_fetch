@@ -770,6 +770,42 @@ def test_yahoo_pacing_floor_is_two_seconds(monkeypatch: pytest.MonkeyPatch) -> N
     assert fx.YAHOO_REQUEST_DELAY_SECONDS == 2.0
 
 
+def test_yfinance_bullion_chart_strips_compressed_headers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from types import SimpleNamespace
+
+    import yfinance
+    from market_data import package_e_bullion as bullion
+
+    payload = b'{"chart":{}}'
+
+    class Response:
+        status_code = 200
+        headers = {
+            "Content-Type": "application/json;charset=utf-8",
+            "Content-Encoding": "gzip",
+            "Content-Length": "9999",
+        }
+        content = payload
+
+    class Data:
+        def get(self, *_args, **_kwargs):
+            return Response()
+
+    monkeypatch.setattr(
+        yfinance, "Ticker", lambda _symbol: SimpleNamespace(_data=Data())
+    )
+    url = (
+        "https://query1.finance.yahoo.com/v8/finance/chart/GC%3DF"
+        "?period1=1706745600&period2=1706918400&interval=1d"
+    )
+    with bullion._yfinance_chart_response(url, {}, 5) as response:
+        assert response.getheader("Content-Encoding") is None
+        assert response.getheader("Content-Length") == str(len(payload))
+        assert response.read1(100) == payload
+
+
 def test_yfinance_fx_symbols_build_verified_public_candidates() -> None:
     from market_data.package_e_yahoo_fx import (
         YFINANCE_SYMBOLS,

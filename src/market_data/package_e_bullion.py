@@ -83,13 +83,14 @@ import re
 import shutil
 import subprocess
 import time as clock
-from collections.abc import Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import ROUND_HALF_EVEN, Context, Decimal, localcontext
 from hashlib import sha256
 from pathlib import Path
-from urllib.parse import quote, unquote, urljoin, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, quote, unquote, urljoin, urlsplit, urlunsplit
 
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -104,7 +105,7 @@ from market_data.package_e_macro import (
     select_revision_rows,
 )
 from market_data.package_e_yahoo_fx import YAHOO_REQUEST_DELAY_SECONDS, read_inr_chart
-from market_data.transport import Downloader, OpenResponse, https_response
+from market_data.transport import Downloader, FetchError, OpenResponse, Response, https_response
 
 BULLION_OBSERVED_TASK = TaskKey("bullion_observed", "rbi", "local_direct")
 BULLION_OBSERVED_SOURCE_REF = "pinned_fork_build_commodities_annual"
@@ -1121,6 +1122,53 @@ def build_bullion_proxy_candidate(
     )
 
 
+@contextmanager
+def _yfinance_chart_response(
+    url: str, _headers: Mapping[str, str], timeout: float
+) -> Iterator[Response]:
+    """Return the same Yahoo chart JSON through the installed yfinance SDK."""
+    from yfinance import Ticker
+    from yfinance.exceptions import YFRateLimitError
+
+    target = urlsplit(url)
+    symbol = unquote(target.path.rsplit("/", 1)[-1])
+    if target.netloc != YAHOO_CHART_HOST or symbol not in {
+        *_FUTURES_SYMBOL.values(),
+        _FX_SYMBOL,
+    }:
+        raise FetchError("UNTRUSTED_URL")
+    params = dict(parse_qsl(target.query))
+    timezone = ZoneInfo("Europe/London" if symbol == _FX_SYMBOL else "America/New_York")
+    for boundary in ("period1", "period2"):
+        midnight = datetime.fromtimestamp(int(params[boundary]), UTC).replace(tzinfo=timezone)
+        # Some historical Yahoo FX responses include a bar exactly at period2.
+        params[boundary] = str(int(midnight.timestamp()) - int(boundary == "period2"))
+    try:
+        response = Ticker(symbol)._data.get(
+            f"https://query2.finance.yahoo.com/v8/finance/chart/{symbol}",
+            params=params,
+            timeout=timeout,
+        )
+    except YFRateLimitError:
+        raise FetchError("UPSTREAM_STATUS", status=429) from None
+    except Exception:
+        raise FetchError("YFINANCE_CHART_UNAVAILABLE") from None
+
+    class ChartResponse(io.BytesIO):
+        status = response.status_code
+
+        def getheader(self, name: str) -> str | None:
+            lowered = name.lower()
+            if lowered == "content-encoding":
+                return None
+            if lowered == "content-length":
+                return str(len(response.content))
+            return response.headers.get(name)
+
+    with ChartResponse(response.content) as chart:
+        yield chart
+
+
 def collect_bullion_proxy_candidate(
     store: BlobStore,
     *,
@@ -1149,6 +1197,9 @@ def collect_bullion_proxy_candidate(
         raise BullionError("BULLION_PROXY_BOUNDS")
     period1 = int(datetime.combine(requested.start, time.min, UTC).timestamp())
     period2 = int(datetime.combine(requested.end + timedelta(days=1), time.min, UTC).timestamp())
+    pace_requests = open_response is https_response
+    if pace_requests:
+        open_response = _yfinance_chart_response
     downloader = Downloader(store, frozenset({YAHOO_CHART_HOST}), open_response=open_response)
 
     def chart_url(path_symbol: str) -> str:
@@ -1167,7 +1218,7 @@ def collect_bullion_proxy_candidate(
             path.read_bytes(), symbol=_FX_SYMBOL, start=requested.start, end=requested.end
         )
 
-    if open_response is https_response:
+    if pace_requests:
         clock.sleep(YAHOO_REQUEST_DELAY_SECONDS)
     futures_receipt = downloader.fetch(
         chart_url(symbol),
@@ -1178,7 +1229,7 @@ def collect_bullion_proxy_candidate(
         total_timeout=20,
         allow_yahoo_chart=True,
     )
-    if open_response is https_response:
+    if pace_requests:
         clock.sleep(YAHOO_REQUEST_DELAY_SECONDS)
     fx_receipt = downloader.fetch(
         chart_url(_FX_SYMBOL),
