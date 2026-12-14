@@ -760,6 +760,158 @@ def test_yahoo_backed_lanes_use_bounded_60_day_recovery_windows() -> None:
         assert default_collection_window(lane, date(2024, 3, 1)) == expected
 
 
+def test_yfinance_fx_symbols_build_verified_public_candidates() -> None:
+    from market_data.package_e_yahoo_fx import (
+        YFINANCE_SYMBOLS,
+        build_yfinance_inr_candidate,
+    )
+
+    assert YFINANCE_SYMBOLS == {
+        "usd_inr": "USDINR=X",
+        "eur_inr": "EURINR=X",
+        "jpy_inr": "JPYINR=X",
+        "gbp_inr": "GBPINR=X",
+    }
+    requested = DateRange(BENCHMARK_DAY, BENCHMARK_DAY)
+    fetched = datetime(2026, 12, 5, 6, tzinfo=UTC)
+    raw = encode(
+        {
+            "schema_version": 1,
+            "provider": "yfinance",
+            "symbol": "USDINR=X",
+            "reported_symbol": "INR=X",
+            "currency": "INR",
+            "instrument_type": "CURRENCY",
+            "data_granularity": "1d",
+            "exchange_timezone": "Europe/London",
+            "requested": requested.fields(),
+            "fetched_at": fetched.isoformat().replace("+00:00", "Z"),
+            "rows": [
+                {
+                    "timestamp": "2026-12-04T00:00:00+00:00",
+                    "day": "2026-12-04",
+                    "open": "92.0",
+                    "high": "93.0",
+                    "low": "91.0",
+                    "close": "92.746002",
+                    "adj_close": "92.746002",
+                    "volume": "0",
+                }
+            ],
+        }
+    )
+    candidate = build_yfinance_inr_candidate(
+        raw,
+        symbol="USDINR=X",
+        requested=requested,
+        fetched_at=fetched,
+        created_at=fetched,
+        collector_commit="a" * 40,
+        registry=REGISTRY,
+    )
+    assert set(candidate.members) == {
+        "raw/usd_inr_yfinance_history.json",
+        NORMALIZED_MEMBER,
+    }
+    rows = rows_from_jsonl(candidate.members[NORMALIZED_MEMBER])
+    assert len(rows) == 1
+    assert rows[0]["subject"] == {
+        "kind": "series",
+        "namespace": "yahoo",
+        "key": "usd_inr_per_1",
+    }
+    assert rows[0]["values"] == {
+        "base": "USD",
+        "quote": "INR",
+        "base_quantity": "1",
+        "rate": "92.746002",
+    }
+    public = public_candidate(candidate, lane="usd_inr", registry=REGISTRY)
+    assert public.manifest["classification"] == "public_eligible"
+    assert public.manifest["partitions"][0]["observed_count"] == 1
+
+
+def test_yfinance_fx_collection_sleeps_two_seconds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import pandas as pd
+    import yfinance as yf
+    from market_data import package_e_yahoo_fx as fx
+
+    requested = DateRange(BENCHMARK_DAY, BENCHMARK_DAY)
+    index = pd.DatetimeIndex([pd.Timestamp("2026-12-04", tz="Europe/London")])
+    frame = pd.DataFrame(
+        [
+            {
+                "Open": 100.0,
+                "High": 101.0,
+                "Low": 99.0,
+                "Close": 100.5,
+                "Adj Close": 100.5,
+                "Volume": 0,
+            }
+        ],
+        index=index,
+    )
+
+    class FakeTicker:
+        history_metadata = {
+            "symbol": "EURINR=X",
+            "currency": "INR",
+            "instrumentType": "CURRENCY",
+            "dataGranularity": "1d",
+            "exchangeTimezoneName": "Europe/London",
+        }
+
+        def __init__(self, symbol: str):
+            assert symbol == "EURINR=X"
+
+        def history(self, **kwargs):
+            assert kwargs == {
+                "start": "2026-12-04",
+                "end": "2026-12-05",
+                "interval": "1d",
+                "auto_adjust": False,
+                "actions": False,
+                "timeout": 20,
+            }
+            return frame
+
+    sleeps: list[float] = []
+    monkeypatch.setattr(yf, "Ticker", FakeTicker)
+    monkeypatch.setattr(fx.clock, "sleep", lambda seconds: sleeps.append(seconds))
+    candidate = fx.collect_yfinance_inr_candidate(
+        lane="eur_inr",
+        requested=requested,
+        collector_commit="a" * 40,
+        registry=REGISTRY,
+    )
+    assert sleeps == [2.0]
+    assert candidate.manifest["partitions"][0]["observed_count"] == 1
+
+
+def test_fx_default_collection_routes_to_yfinance(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from market_data import package_e_run
+
+    seen: dict[str, object] = {}
+    monkeypatch.setattr(
+        package_e_run,
+        "collect_yfinance_inr_candidate",
+        lambda **kwargs: seen.update(kwargs) or None,
+    )
+    collect_candidate(
+        BlobStore(tmp_path),
+        lane="eur_inr",
+        window=DateRange(BENCHMARK_DAY, BENCHMARK_DAY),
+        collector_commit="a" * 40,
+        registry=REGISTRY,
+    )
+    assert seen["lane"] == "eur_inr"
+    assert seen["requested"] == DateRange(BENCHMARK_DAY, BENCHMARK_DAY)
+
+
 def test_corporate_action_defaults_are_current_date_anchored_and_bounded() -> None:
     today = date(2026, 12, 4)
     window = DateRange(today - timedelta(days=29), today)

@@ -12,6 +12,16 @@ confirms redistribution rights for these exchange and NSE Indices sources.
 Retain original provider attribution and source URLs from the receipt. These
 bounded artifacts are evidence samples, not production database packages.
 
+### Yahoo Finance FX lanes
+
+`usd_inr`, `eur_inr`, `gbp_inr` and `jpy_inr` use the `yfinance` client with
+the explicit symbols `USDINR=X`, `EURINR=X`, `GBPINR=X` and `JPYINR=X`.
+Each lane runs in its own workflow process, sleeps two seconds before its one
+bounded history request, and retains the returned daily rows plus symbol,
+timezone, requested window and fetch time as evidence. The scheduled recovery
+window is the approved 60-calendar-day bound. There is no retry, alternate
+provider or forward fill.
+
 ### Yahoo Finance NSE/BSE EOD runner
 
 `backup-yahoo-equity-eod.yml` is manual-only; it has no schedule or write

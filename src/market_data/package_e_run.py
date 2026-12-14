@@ -163,7 +163,14 @@ from market_data.package_e_sgb import (
     verify_rbi_sgb_notification_candidate,
     verify_sgb_quotes_package,
 )
-from market_data.package_e_yahoo_fx import build_inr_candidate, collect_inr_candidate, inr_symbol
+from market_data.package_e_yahoo_fx import (
+    PAIR_SOURCE_REF as YAHOO_FX_PAIR_SOURCE_REF,
+    SOURCE_REF as YAHOO_FX_SOURCE_REF,
+    build_inr_candidate,
+    collect_inr_candidate,
+    collect_yfinance_inr_candidate,
+    inr_symbol,
+)
 from market_data.packages import encode, retain_members
 from market_data.repair import Calendar
 from market_data.sgb_cashflow_package import (
@@ -621,6 +628,27 @@ def verify_manual_native(doc: Document, artifacts: dict[str, bytes], registry: D
                 basis=doc["basis"],
                 **context,
             )
+        elif source in {YAHOO_FX_SOURCE_REF, YAHOO_FX_PAIR_SOURCE_REF}:
+            scope = str(part["scope"])
+            pair = scope.removesuffix("_per_1")
+            member = next(
+                (
+                    name
+                    for name in (
+                        f"raw/{pair}_yfinance_history.json",
+                        f"raw/{pair}_chart.json",
+                    )
+                    if name in artifacts
+                ),
+                None,
+            )
+            if member is None:
+                raise ValueError("PACKAGE_E_NATIVE_MEMBER_SCOPE")
+            rebuilt = build_inr_candidate(
+                artifacts[member],
+                symbol=inr_symbol(scope),
+                **context,
+            )
         else:
             raise ValueError("PACKAGE_E_UNKNOWN_NATIVE_SOURCE")
     except KeyError:
@@ -854,6 +882,13 @@ def collect_candidate(
             open_post_response=open_post_response,
         )
     if lane in {"usd_inr", "eur_inr", "gbp_inr", "jpy_inr"}:
+        if open_response is https_response:
+            return collect_yfinance_inr_candidate(
+                lane=lane,
+                requested=window,
+                collector_commit=collector_commit,
+                registry=registry,
+            )
         return collect_inr_candidate(
             store,
             symbol=inr_symbol(f"{lane}_per_1"),
