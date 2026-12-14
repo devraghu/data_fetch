@@ -38,7 +38,8 @@ YFINANCE_SYMBOLS = {
     "jpy_inr": "JPYINR=X",
     "gbp_inr": "GBPINR=X",
 }
-YFINANCE_REQUEST_DELAY_SECONDS = 2.0
+YAHOO_REQUEST_DELAY_SECONDS = 2.0
+YFINANCE_REQUEST_DELAY_SECONDS = YAHOO_REQUEST_DELAY_SECONDS
 _YFINANCE_COLUMNS = ("Open", "High", "Low", "Close", "Adj Close", "Volume")
 _YFINANCE_ROW_KEYS = {
     "timestamp",
@@ -71,6 +72,11 @@ def inr_symbol(scope: str) -> str:
         if scope == f"{base.lower()}_inr_per_1":
             return symbol
     raise ValueError("YAHOO_FX_SCOPE")
+
+
+def pace_yahoo_request() -> None:
+    """Sleep once before one Yahoo request; all Yahoo lanes share this floor."""
+    clock.sleep(YAHOO_REQUEST_DELAY_SECONDS)
 
 
 def yfinance_symbol(lane: str) -> str:
@@ -195,6 +201,8 @@ def collect_inr_candidate(
 ) -> CandidatePackage:
     """Send one bounded chart request. A 429 or invalid chart is not retried."""
     _validate_inr_bounds(symbol, requested)
+    if open_response is https_response:
+        pace_yahoo_request()
     start = int(datetime.combine(requested.start, time.min, UTC).timestamp())
     end = int(datetime.combine(requested.end + timedelta(days=1), time.min, UTC).timestamp())
 
@@ -236,7 +244,7 @@ def collect_yfinance_inr_candidate(
     """
     symbol = yfinance_symbol(lane)
     _validate_inr_bounds(symbol, requested)
-    clock.sleep(YFINANCE_REQUEST_DELAY_SECONDS)
+    pace_yahoo_request()
     try:
         import yfinance
         from yfinance.exceptions import YFRateLimitError

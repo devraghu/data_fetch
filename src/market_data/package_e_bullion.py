@@ -82,6 +82,7 @@ import io
 import re
 import shutil
 import subprocess
+import time as clock
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
@@ -102,7 +103,7 @@ from market_data.package_e_macro import (
     _wire_decimal,
     select_revision_rows,
 )
-from market_data.package_e_yahoo_fx import read_inr_chart
+from market_data.package_e_yahoo_fx import YAHOO_REQUEST_DELAY_SECONDS, read_inr_chart
 from market_data.transport import Downloader, OpenResponse, https_response
 
 BULLION_OBSERVED_TASK = TaskKey("bullion_observed", "rbi", "local_direct")
@@ -1166,6 +1167,8 @@ def collect_bullion_proxy_candidate(
             path.read_bytes(), symbol=_FX_SYMBOL, start=requested.start, end=requested.end
         )
 
+    if open_response is https_response:
+        clock.sleep(YAHOO_REQUEST_DELAY_SECONDS)
     futures_receipt = downloader.fetch(
         chart_url(symbol),
         "application/json",
@@ -1175,6 +1178,8 @@ def collect_bullion_proxy_candidate(
         total_timeout=20,
         allow_yahoo_chart=True,
     )
+    if open_response is https_response:
+        clock.sleep(YAHOO_REQUEST_DELAY_SECONDS)
     fx_receipt = downloader.fetch(
         chart_url(_FX_SYMBOL),
         "application/json",

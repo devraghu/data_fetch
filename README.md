@@ -20,7 +20,9 @@ Each lane runs in its own workflow process, sleeps two seconds before its one
 bounded history request, and retains the returned daily rows plus symbol,
 timezone, requested window and fetch time as evidence. The scheduled recovery
 window is the approved 60-calendar-day bound. There is no retry, alternate
-provider or forward fill.
+provider or forward fill. All other Yahoo-backed collection uses the same
+two-second request floor: bullion proxy chart inputs sleep before each of their
+two requests, and the manual Yahoo EOD backup paces each ticker by two seconds.
 
 ### Yahoo Finance NSE/BSE EOD runner
 

@@ -760,6 +760,16 @@ def test_yahoo_backed_lanes_use_bounded_60_day_recovery_windows() -> None:
         assert default_collection_window(lane, date(2024, 3, 1)) == expected
 
 
+def test_yahoo_pacing_floor_is_two_seconds(monkeypatch: pytest.MonkeyPatch) -> None:
+    from market_data import package_e_yahoo_fx as fx
+
+    sleeps: list[float] = []
+    monkeypatch.setattr(fx.clock, "sleep", lambda seconds: sleeps.append(seconds))
+    fx.pace_yahoo_request()
+    assert sleeps == [2.0]
+    assert fx.YAHOO_REQUEST_DELAY_SECONDS == 2.0
+
+
 def test_yfinance_fx_symbols_build_verified_public_candidates() -> None:
     from market_data.package_e_yahoo_fx import (
         YFINANCE_SYMBOLS,
