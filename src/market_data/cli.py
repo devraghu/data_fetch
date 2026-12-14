@@ -227,6 +227,17 @@ def source(argv: list[str]) -> int:
             raise UsageError
         if args.confirm_publication != (args.data_repo is not None):
             raise UsageError
+        if lane.local_only and args.confirm_publication:
+            return emit(
+                {
+                    "schema_version": 1,
+                    "lane": args.lane,
+                    "state": "blocked",
+                    "stage": "request",
+                    "code": "SOURCE_LANE_LOCAL_ONLY",
+                },
+                2,
+            )
         if args.dry_run and (
             args.confirm_publication or args.output_dir is not None
         ):
@@ -272,7 +283,14 @@ def source(argv: list[str]) -> int:
                 document_id=args.document_id,
             )
         stage = "validate"
-        candidate = public_candidate(candidate, lane=args.lane, registry=registry)
+        if lane.local_only:
+            from market_data.package_e import verify_package_e_candidate
+            from market_data.package_e_run import verify_manual_native
+
+            verify_manual_native(candidate.manifest, candidate.members, registry)
+            verify_package_e_candidate(candidate.manifest, candidate.members, registry)
+        else:
+            candidate = public_candidate(candidate, lane=args.lane, registry=registry)
         result.update(
             source_ref=candidate.manifest["source_ref"],
             rights_ref=candidate.manifest["rights_ref"],

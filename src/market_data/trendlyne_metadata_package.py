@@ -30,9 +30,9 @@ from market_data.transport import (
     OpenResponse,
 )
 
-TRENDLYNE_PROFILE_TASK = TaskKey("mf_profiles", "trendlyne", "github")
-TRENDLYNE_TER_TASK = TaskKey("mf_ter", "trendlyne", "github")
-TRENDLYNE_HOLDINGS_TASK = TaskKey("mf_holdings", "trendlyne", "github")
+TRENDLYNE_PROFILE_TASK = TaskKey("mf_profiles", "trendlyne", "local_direct")
+TRENDLYNE_TER_TASK = TaskKey("mf_ter", "trendlyne", "local_direct")
+TRENDLYNE_HOLDINGS_TASK = TaskKey("mf_holdings", "trendlyne", "local_direct")
 TRENDLYNE_PROFILE_SOURCE_REF = "trendlyne_scheme_profile_page"
 TRENDLYNE_TER_SOURCE_REF = "trendlyne_scheme_ter_page"
 TRENDLYNE_HOLDINGS_SOURCE_REF = "trendlyne_scheme_holdings_page"

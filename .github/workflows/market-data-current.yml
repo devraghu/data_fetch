@@ -34,8 +34,6 @@ jobs:
           - { lane: amfi_scheme_master, cadence: daily }
           - { lane: amfi_benchmark_map, cadence: daily }
           - { lane: tigzig_scheme_master, cadence: daily }
-          - { lane: trendlyne_profiles, cadence: daily }
-          - { lane: trendlyne_ter, cadence: daily }
           - { lane: nse_equity_master, cadence: daily }
           - { lane: nse_equity_eod, cadence: daily }
           - { lane: bse_equity_eod, cadence: daily }
@@ -68,7 +66,6 @@ jobs:
           - { lane: rbi_handbook_policy, cadence: daily }
           - { lane: rbi_handbook_reserve_ratio, cadence: daily }
           - { lane: amfi_aum, cadence: periodic }
-          - { lane: trendlyne_holdings, cadence: periodic }
           - { lane: fred_cpi, cadence: periodic }
           - { lane: mospi_cpi, cadence: periodic }
           - { lane: oecd_cpi, cadence: periodic }

@@ -346,7 +346,7 @@ def init_data_checkout(tmp_path: Path) -> Path:
 
 def test_source_lane_allowlist_and_grants_are_fixed() -> None:
     assert len(SOURCE_LANES) == 46
-    assert len(SOURCE_GRANTS) == 39
+    assert len(SOURCE_GRANTS) == 36
     assert SOURCE_LANES["amfi_scheme_master"].task.acquisition_route == "github"
     assert SOURCE_LANES["tigzig_scheme_master"].task.fields() == {
         "dataset_id": "mf_scheme_master",
@@ -355,9 +355,13 @@ def test_source_lane_allowlist_and_grants_are_fixed() -> None:
     }
     assert SOURCE_LANES["amfi_aum"].task.acquisition_route == "github"
     assert SOURCE_LANES["amfi_benchmark_map"].task.acquisition_route == "github"
-    assert SOURCE_LANES["trendlyne_profiles"].task.acquisition_route == "github"
-    assert SOURCE_LANES["trendlyne_ter"].task.acquisition_route == "github"
-    assert SOURCE_LANES["trendlyne_holdings"].task.acquisition_route == "github"
+    for lane in ("trendlyne_profiles", "trendlyne_ter", "trendlyne_holdings"):
+        assert SOURCE_LANES[lane].task.acquisition_route == "local_direct"
+        assert SOURCE_LANES[lane].local_only is True
+        assert all(
+            grant.task != SOURCE_LANES[lane].task
+            for grant in SOURCE_GRANTS
+        )
     assert SOURCE_LANES["nse_equity_master"].task.acquisition_route == "github"
     assert SOURCE_LANES["nse_equity_eod"].task.fields()["provider_id"] == "nse"
     assert SOURCE_LANES["bse_equity_eod"].task.fields()["provider_id"] == "bse"
@@ -1785,23 +1789,25 @@ def test_trendlyne_profile_and_ter_rows_keep_unknown_fields_null() -> None:
         "effective_date": None,
     }
     verify_trendlyne_profile_candidate(profiles.manifest, profiles.members, REGISTRY)
-    assert (
-        public_candidate(profiles, lane="trendlyne_profiles", registry=REGISTRY).manifest[
-            "classification"
-        ]
-        == "public_eligible"
-    )
-
     ter = build_test_trendlyne_candidate(
         "trendlyne_ter",
         DateRange(BENCHMARK_DAY, BENCHMARK_DAY),
     )
+    for candidate, lane in (
+        (profiles, "trendlyne_profiles"),
+        (ter, "trendlyne_ter"),
+    ):
+        assert candidate.manifest["acquisition_route"] == "local_direct"
+        assert candidate.manifest["delivery_host"] == "local"
+        assert candidate.manifest["classification"] == "private_market"
+        with pytest.raises(SourcePublicationError, match="SOURCE_LANE_LOCAL_ONLY"):
+            public_candidate(candidate, lane=lane, registry=REGISTRY)
+
     ter_rows = rows_from_jsonl(ter.members[NORMALIZED_MEMBER])
     assert len(ter_rows) == 1
     assert ter_rows[0]["values"] == {"ter": "0.75", "plan": "Direct", "option": None}
     verify_trendlyne_ter_candidate(ter.manifest, ter.members, REGISTRY)
-    ter_public = public_candidate(ter, lane="trendlyne_ter", registry=REGISTRY)
-    assert all(member["content_type"] != "text/html" for member in ter_public.manifest["members"])
+    assert all(member["content_type"] != "text/html" for member in ter.manifest["members"])
 
 
 def test_trendlyne_page_projection_drops_unapproved_nested_fields() -> None:
@@ -1850,8 +1856,12 @@ def test_trendlyne_holdings_use_source_month_and_summary_basis() -> None:
     assert rows[0]["values"]["weight_percent"] == "2.5"
     assert rows[0]["values"]["isin"] is None
     verify_trendlyne_holdings_candidate(candidate.manifest, candidate.members, REGISTRY)
-    public = public_candidate(candidate, lane="trendlyne_holdings", registry=REGISTRY)
-    assert all(member["content_type"] != "text/html" for member in public.manifest["members"])
+    assert candidate.manifest["acquisition_route"] == "local_direct"
+    assert candidate.manifest["delivery_host"] == "local"
+    assert candidate.manifest["classification"] == "private_market"
+    with pytest.raises(SourcePublicationError, match="SOURCE_LANE_LOCAL_ONLY"):
+        public_candidate(candidate, lane="trendlyne_holdings", registry=REGISTRY)
+    assert all(member["content_type"] != "text/html" for member in candidate.manifest["members"])
 
 
 def test_trendlyne_holdings_page_date_fallback_is_reported() -> None:
@@ -2366,6 +2376,70 @@ def test_trendlyne_collection_uses_default_chrome_transport(
     assert seen["open_response"] is custom
 
 
+def test_workflow_matrix_excludes_local_only_trendlyne_lanes() -> None:
+    workflow = (
+        Path(__file__).resolve().parents[1] / ".github/workflows/market-data-current.yml"
+    ).read_text(encoding="utf-8")
+    for lane in ("trendlyne_profiles", "trendlyne_ter", "trendlyne_holdings"):
+        assert f"lane: {lane}" not in workflow
+
+
+def test_cli_stages_local_only_trendlyne_without_publication(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from market_data import cli
+
+    candidate = build_test_trendlyne_candidate(
+        "trendlyne_profiles",
+        DateRange(BENCHMARK_DAY, BENCHMARK_DAY),
+    )
+    monkeypatch.setattr(cli, "collect_source", lambda *_args, **_kwargs: candidate)
+    monkeypatch.setattr(cli, "collector_commit", lambda: "b" * 40)
+    monkeypatch.setattr(cli, "load_registry", lambda: REGISTRY)
+    output = tmp_path / "trendlyne-local"
+    status = cli.source(
+        [
+            "--lane",
+            "trendlyne_profiles",
+            "--start",
+            "2026-12-04",
+            "--end",
+            "2026-12-04",
+            "--output-dir",
+            str(output),
+        ]
+    )
+    assert status == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["state"] == "prepared"
+    assert result["rights_ref"] == "private_review_only"
+    manifest = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["acquisition_route"] == "local_direct"
+    assert manifest["delivery_host"] == "local"
+    assert manifest["classification"] == "private_market"
+
+    status = cli.source(
+        [
+            "--lane",
+            "trendlyne_profiles",
+            "--start",
+            "2026-12-04",
+            "--end",
+            "2026-12-04",
+            "--confirm-publication",
+            "--data-repo",
+            str(tmp_path),
+        ]
+    )
+    assert status == 2
+    result = json.loads(capsys.readouterr().out)
+    assert (result["state"], result["stage"], result["code"]) == (
+        "blocked",
+        "request",
+        "SOURCE_LANE_LOCAL_ONLY",
+    )
+
+
 def test_nse_equity_master_transport_allows_only_the_fixed_csv() -> None:
     hosts = frozenset({"archives.nseindia.com"})
     assert (
@@ -2501,6 +2575,9 @@ def test_trendlyne_collector_runs_on_offline_fixtures(
     )
     assert set(calls) == set(fixtures)
     assert len(calls) == len(TRENDLYNE_TAB_QUERY_TEMPLATES) + 2
+    assert candidate.manifest["acquisition_route"] == "local_direct"
+    assert candidate.manifest["delivery_host"] == "local"
+    assert candidate.manifest["classification"] == "private_market"
     verify_trendlyne_profile_candidate(candidate.manifest, candidate.members, REGISTRY)
     rows = rows_from_jsonl(candidate.members[NORMALIZED_MEMBER])
     assert len(rows) == 1 and rows[0]["subject"]["key"] == "1002"

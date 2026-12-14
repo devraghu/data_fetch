@@ -177,3 +177,17 @@ HTML evidence for the direct NSDL FPI lane only: source ref
 or publication of this evidence to other repositories. Preserve NSDL
 attribution. The permission is not a downstream data license or evidence of
 historical completeness.
+
+### Local-only Trendlyne lanes
+
+`trendlyne_profiles`, `trendlyne_ter` and `trendlyne_holdings` are local-only
+lanes. They are excluded from `market-data-current.yml` and from public
+publication grants because Trendlyne's AWS WAF blocks GitHub-hosted runner
+egress and public redistribution rights remain unqualified. The collector
+respects `trendlyne.com/robots.txt` (`Crawl-delay: 1`) and uses the documented
+Chrome-profile transport; a challenge is reported as `UPSTREAM_CHALLENGE` and
+is never solved or bypassed. Run `market-data source` with `--lane <lane>` and
+`--output-dir <dir>` to stage a private local snapshot for direct ingestion by
+the deployed local scheduler; `--confirm-publication` is rejected with
+`SOURCE_LANE_LOCAL_ONLY`. Direct Postgres ingestion is owned by the deployed
+local ArthikaMF ingestion path, not by this repository's public data branch.

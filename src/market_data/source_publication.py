@@ -43,6 +43,7 @@ class SourceLane:
     source_refs: frozenset[str]
     collector: str = "package_e"
     document_id_required: bool = False
+    local_only: bool = False
 
 
 def _lane(
@@ -53,6 +54,7 @@ def _lane(
     collector: str = "package_e",
     document_id_required: bool = False,
     acquisition_route: str | None = None,
+    local_only: bool = False,
 ) -> SourceLane:
     refs = (source_refs,) if isinstance(source_refs, str) else source_refs
     return SourceLane(
@@ -64,6 +66,7 @@ def _lane(
         frozenset(refs),
         collector,
         document_id_required,
+        local_only,
     )
 
 
@@ -101,21 +104,21 @@ SOURCE_LANES: dict[str, SourceLane] = {
         "trendlyne",
         "trendlyne_scheme_profile_page",
         collector="trendlyne_metadata",
-        acquisition_route="github",
+        local_only=True,
     ),
     "trendlyne_ter": _lane(
         "mf_ter",
         "trendlyne",
         "trendlyne_scheme_ter_page",
         collector="trendlyne_metadata",
-        acquisition_route="github",
+        local_only=True,
     ),
     "trendlyne_holdings": _lane(
         "mf_holdings",
         "trendlyne",
         "trendlyne_scheme_holdings_page",
         collector="trendlyne_metadata",
-        acquisition_route="github",
+        local_only=True,
     ),
     "nse_equity_master": _lane(
         "equity_master",
@@ -243,6 +246,7 @@ SOURCE_LANES: dict[str, SourceLane] = {
 SOURCE_GRANTS = frozenset(
     PublicationGrant(REPOSITORY, lane.task, source_ref, OPERATOR_RIGHTS_REF)
     for lane in SOURCE_LANES.values()
+    if not lane.local_only
     for source_ref in lane.source_refs
 )
 
@@ -454,6 +458,8 @@ def public_candidate(
     spec = SOURCE_LANES.get(lane)
     if spec is None:
         raise SourcePublicationError("SOURCE_LANE_NOT_ALLOWED")
+    if spec.local_only:
+        raise SourcePublicationError("SOURCE_LANE_LOCAL_ONLY")
     manifest = json.loads(encode(candidate.manifest))
     task = TaskKey(
         manifest.get("dataset_id", ""),
