@@ -1,0 +1,23 @@
+name: BSE EOD probe
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Probe BSE bhavcopy variants
+        run: |
+          for d in 20261214 20261211 20261212; do
+            echo "== $d =="
+            curl -sS -o /tmp/bse_$d.out -D /tmp/bse_$d.hdr -w 'status=%{http_code} bytes=%{size_download} type=%{content_type}\n' \
+              "https://www.bseindia.com/download/BhavCopy/Equity/BhavCopy_BSE_CM_0_0_0_${d}_F_0000.CSV" \
+              -A 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36' || true
+            head -c 200 /tmp/bse_$d.out || true
+            echo
+          done
