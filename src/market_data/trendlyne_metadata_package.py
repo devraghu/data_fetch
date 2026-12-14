@@ -50,7 +50,8 @@ _MAX_PROJECTION_BYTES = 90 * 1024**2
 _MAX_AMCS = 512
 _MAX_SCHEMES = 20_000
 _MAX_HOLDINGS_ROWS_PER_PAGE = 10_000
-_REQUEST_DELAY_SECONDS = 0.25
+# trendlyne.com/robots.txt publishes Crawl-delay: 1 for general user agents.
+_REQUEST_DELAY_SECONDS = 1.0
 _RETRY_LIMIT = 3
 _SCHEME_CODE = re.compile(r"[0-9]{1,12}")
 _SCHEME_PAGE = re.compile(r"/mutual-fund/nav/([1-9][0-9]{0,8})/([A-Za-z0-9][A-Za-z0-9_.-]{0,180})/")
