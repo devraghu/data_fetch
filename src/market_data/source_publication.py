@@ -240,7 +240,12 @@ SOURCE_LANES: dict[str, SourceLane] = {
     "oecd_cpi": _lane("cpi", "oecd", "oecd_india_cpi_sdmx_csv"),
     "rbi_handbook_policy": _lane("policy_rates", "rbi", "rbi_handbook_table_40_html"),
     "rbi_handbook_reserve_ratio": _lane("policy_rates", "rbi", "rbi_handbook_table_40_html"),
-    "investing_10y_page": _lane("rates_10y", "investing", "investing_in10y_historical_page"),
+    "investing_10y_page": _lane(
+        "rates_10y",
+        "investing",
+        "investing_in10y_historical_page",
+        local_only=True,
+    ),
     "mospi_cpi": _lane("cpi", "mospi", "mospi_cpi_api_2024_general"),
 }
 

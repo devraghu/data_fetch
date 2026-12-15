@@ -58,7 +58,6 @@ jobs:
           - { lane: silver_futures_proxy, cadence: daily }
           - { lane: silver_purity_proxy, cadence: daily }
           - { lane: investing_10y, cadence: daily }
-          - { lane: investing_10y_page, cadence: daily }
           - { lane: rbi_handbook_policy, cadence: daily }
           - { lane: rbi_handbook_reserve_ratio, cadence: daily }
           - { lane: amfi_aum, cadence: periodic }

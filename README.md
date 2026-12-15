@@ -194,17 +194,24 @@ historical completeness.
 ### Local-only source lanes
 
 `bse_corporate_actions`, `trendlyne_profiles`, `trendlyne_ter`,
-`trendlyne_holdings`, `nse_equity_eod`, `bse_equity_eod` and `nse_sgb_quotes`
-are local-only lanes. They are excluded from `market-data-current.yml` and
-from public publication grants because provider edge controls may block
-GitHub-hosted runner egress: BSE's `api.bseindia.com` returns an Akamai
-`403 Access Denied`, NSE/BSE archive and bhavcopy routes intermittently fail
-from GitHub, and Trendlyne returns an AWS WAF CAPTCHA. Historical NSE data is
-available through separate local collection. Trendlyne public redistribution
-rights also remain unqualified. BSE actions remain forthcoming metadata only.
-The Trendlyne collector respects `trendlyne.com/robots.txt` (`Crawl-delay: 1`)
-and uses the documented Chrome-profile transport; a challenge is reported as
-`UPSTREAM_CHALLENGE` and is never solved or bypassed. Run `market-data source`
+`trendlyne_holdings`, `nse_equity_eod`, `bse_equity_eod`, `nse_sgb_quotes` and
+`investing_10y_page` are local-only lanes. They are excluded from
+`market-data-current.yml` and from public publication grants because provider
+edge controls may block GitHub-hosted runner egress: BSE's `api.bseindia.com`
+returns an Akamai `403 Access Denied`, NSE/BSE archive and bhavcopy routes
+intermittently fail from GitHub, Trendlyne returns an AWS WAF CAPTCHA, and the
+Investing.com 10-year page returns HTTP 403 from GitHub even with the
+Chrome-profile transport, fixed browser navigation headers and a two-second
+request pause. Historical NSE data and the Investing.com rolling page remain
+available through local collection. Trendlyne public redistribution rights
+also remain unqualified. BSE actions remain forthcoming metadata only. The
+Trendlyne collector respects `trendlyne.com/robots.txt` (`Crawl-delay: 1`) and
+uses the documented Chrome-profile transport; a challenge is reported as
+`UPSTREAM_CHALLENGE` and is never solved or bypassed. The paced `fred_cpi`
+lane uses the same Chrome-profile transport with fixed browser headers and a
+two-second pause before its single bounded CSV request; its default window is
+the approved 1957-01-01 through latest-complete-month history so trailing
+provider gaps remain explicit missing periods. Run `market-data source`
 with `--lane <lane>` and `--output-dir <dir>` to stage a private local snapshot
 for direct ingestion by the deployed local scheduler; `--confirm-publication`
 is rejected with `SOURCE_LANE_LOCAL_ONLY`. Direct Postgres ingestion is owned

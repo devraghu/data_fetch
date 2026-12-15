@@ -410,7 +410,12 @@ def default_collection_window(
         }
         return rolling_recovery_window(yesterday, days=60 if lane in yahoo_lanes else 30)
     last_month = today.replace(day=1) - timedelta(days=1)
-    if lane in {"fred_cpi", "mospi_cpi"}:
+    if lane == "fred_cpi":
+        # The fixed OECD/FRED series publishes revisions as a full monthly
+        # history and may lag the current calendar; request the bounded full
+        # history so stale trailing months stay explicit missing periods.
+        return DateRange(FRED_CPI_HISTORY_START, last_month)
+    if lane == "mospi_cpi":
         return DateRange(last_month.replace(day=1), last_month)
     if lane == "oecd_cpi":
         preceding_month = last_month.replace(day=1) - timedelta(days=1)

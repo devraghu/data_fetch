@@ -351,7 +351,7 @@ def init_data_checkout(tmp_path: Path) -> Path:
 
 def test_source_lane_allowlist_and_grants_are_fixed() -> None:
     assert len(SOURCE_LANES) == 46
-    assert len(SOURCE_GRANTS) == 31
+    assert len(SOURCE_GRANTS) == 30
     assert SOURCE_LANES["amfi_scheme_master"].task.acquisition_route == "github"
     assert SOURCE_LANES["tigzig_scheme_master"].task.fields() == {
         "dataset_id": "mf_scheme_master",
@@ -360,11 +360,17 @@ def test_source_lane_allowlist_and_grants_are_fixed() -> None:
     }
     assert SOURCE_LANES["amfi_aum"].task.acquisition_route == "github"
     assert SOURCE_LANES["amfi_benchmark_map"].task.acquisition_route == "github"
-    for lane in ("trendlyne_profiles", "trendlyne_ter", "trendlyne_holdings"):
+    for lane in (
+        "trendlyne_profiles",
+        "trendlyne_ter",
+        "trendlyne_holdings",
+        "investing_10y_page",
+    ):
         assert SOURCE_LANES[lane].task.acquisition_route == "local_direct"
         assert SOURCE_LANES[lane].local_only is True
-        assert all(
-            grant.task != SOURCE_LANES[lane].task
+        assert not any(
+            grant.task == SOURCE_LANES[lane].task
+            and grant.source_ref in SOURCE_LANES[lane].source_refs
             for grant in SOURCE_GRANTS
         )
     assert SOURCE_LANES["nse_equity_master"].task.acquisition_route == "github"
@@ -800,7 +806,7 @@ def test_nsdl_fpi_and_fred_cpi_have_automated_current_windows() -> None:
     assert not SOURCE_LANES["nsdl_fpi"].document_id_required
     assert default_source_window("nsdl_fpi", today) == DateRange(date(2026, 1, 1), today)
     assert default_source_window("fred_cpi", today) == DateRange(
-        date(2026, 11, 1), date(2026, 11, 30)
+        date(1957, 1, 1), date(2026, 11, 30)
     )
 
 
@@ -2710,6 +2716,7 @@ def test_workflow_matrix_excludes_local_only_lanes() -> None:
         "nse_equity_eod",
         "bse_equity_eod",
         "nse_sgb_quotes",
+        "investing_10y_page",
     ):
         assert f"lane: {lane}" not in workflow
 
