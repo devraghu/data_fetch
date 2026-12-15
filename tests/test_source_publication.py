@@ -550,6 +550,50 @@ def test_tigzig_master_is_identity_only_and_rebuilds_from_csv() -> None:
         verify_tigzig_scheme_master_candidate(candidate.manifest, tampered, REGISTRY)
 
 
+def test_tigzig_master_ignores_malformed_unmapped_primary_isin() -> None:
+    rows = list(csv.reader(io.StringIO(_tigzig_scheme_master_fixture().decode())))
+    header = rows[0]
+    rows[1][header.index("isin")] = "NOTAPP"
+    rows[1][header.index("isin2")] = "INE002A01018"
+    output = io.StringIO(newline="")
+    writer = csv.writer(output, lineterminator="\n")
+    writer.writerows(rows)
+    raw = output.getvalue().encode()
+    timestamp = datetime(2026, 12, 5, tzinfo=ZoneInfo("Asia/Kolkata"))
+    candidate = build_tigzig_scheme_master_candidate(
+        raw,
+        requested=default_tigzig_scheme_master_window(date(2026, 12, 5)),
+        fetched_at=timestamp,
+        created_at=timestamp,
+        collector_commit="b" * 40,
+        registry=REGISTRY,
+    )
+    normalized = rows_from_jsonl(candidate.members[NORMALIZED_MEMBER])
+    row = next(item for item in normalized if item["provider_key"] == "1001")
+    assert row["values"]["isin_growth"] is None
+    assert row["values"]["isin_payout"] is None
+    assert row["values"]["isin_reinvestment"] == "INE002A01018"
+    verify_tigzig_scheme_master_candidate(candidate.manifest, candidate.members, REGISTRY)
+
+
+def test_tigzig_master_still_rejects_malformed_reinvestment_isin() -> None:
+    rows = list(csv.reader(io.StringIO(_tigzig_scheme_master_fixture().decode())))
+    rows[1][rows[0].index("isin2")] = "NOTAPP"
+    output = io.StringIO(newline="")
+    writer = csv.writer(output, lineterminator="\n")
+    writer.writerows(rows)
+    timestamp = datetime(2026, 12, 5, tzinfo=ZoneInfo("Asia/Kolkata"))
+    with pytest.raises(CollectorError, match="TIGZIG_SCHEME_MASTER_ISIN2"):
+        build_tigzig_scheme_master_candidate(
+            output.getvalue().encode(),
+            requested=default_tigzig_scheme_master_window(date(2026, 12, 5)),
+            fetched_at=timestamp,
+            created_at=timestamp,
+            collector_commit="b" * 40,
+            registry=REGISTRY,
+        )
+
+
 def test_tigzig_master_accepts_extra_trailing_source_column() -> None:
     lines = _tigzig_scheme_master_fixture().decode().splitlines()
     raw = ("\n".join([lines[0] + ",source", *(line + ",latest" for line in lines[1:])]) + "\n").encode()

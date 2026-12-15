@@ -155,7 +155,9 @@ def _read_csv(raw: bytes) -> list[dict[str, str]]:
                 raise CollectorError("TIGZIG_SCHEME_MASTER_IS_STALE")
             for field in ("first_date", "last_date", "aaum_quarter_end", "nav_date"):
                 _check_source_date(row[field], field)
-            _optional_isin(row["isin"], "isin")
+            # The primary `isin` role is not normalized and the source feed
+            # contains malformed values there; validate only `isin2`, which is
+            # mapped to isin_reinvestment, while retaining the raw CSV verbatim.
             _optional_isin(row["isin2"], "isin2")
             rows.append(row)
             if len(rows) > TIGZIG_SCHEME_MASTER_ROW_LIMIT:
