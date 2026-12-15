@@ -1298,7 +1298,10 @@ def _collect_oi(
     registry: Document,
     open_response: OpenResponse,
 ) -> CandidatePackage:
-    if window.start != window.end or window.end >= datetime.now(UTC).date():
+    if (
+        window.start != window.end
+        or window.end >= datetime.now(ZoneInfo("Asia/Kolkata")).date()
+    ):
         raise ValueError("NSE_OI_WINDOW")
     # Preserve the original CSV even if its accounting prevents staging.
     receipt = fetch_participant_oi(

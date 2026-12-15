@@ -193,17 +193,20 @@ historical completeness.
 
 ### Local-only source lanes
 
-`bse_corporate_actions`, `trendlyne_profiles`, `trendlyne_ter` and
-`trendlyne_holdings` are local-only lanes. They are excluded from
-`market-data-current.yml` and from public publication grants because provider
-edge controls block GitHub-hosted runner egress: BSE's `api.bseindia.com`
-returns an Akamai `403 Access Denied`, and Trendlyne returns an AWS WAF
-CAPTCHA. Trendlyne public redistribution rights also remain unqualified. BSE
-actions remain forthcoming metadata only. The Trendlyne collector respects
-`trendlyne.com/robots.txt` (`Crawl-delay: 1`) and uses the documented
-Chrome-profile transport; a challenge is reported as `UPSTREAM_CHALLENGE` and
-is never solved or bypassed. Run `market-data source` with `--lane <lane>` and
-`--output-dir <dir>` to stage a private local snapshot for direct ingestion by
-the deployed local scheduler; `--confirm-publication` is rejected with
-`SOURCE_LANE_LOCAL_ONLY`. Direct Postgres ingestion is owned by the deployed
-local ArthikaMF ingestion path, not by this repository's public data branch.
+`bse_corporate_actions`, `trendlyne_profiles`, `trendlyne_ter`,
+`trendlyne_holdings`, `nse_equity_eod`, `bse_equity_eod` and `nse_sgb_quotes`
+are local-only lanes. They are excluded from `market-data-current.yml` and
+from public publication grants because provider edge controls may block
+GitHub-hosted runner egress: BSE's `api.bseindia.com` returns an Akamai
+`403 Access Denied`, NSE/BSE archive and bhavcopy routes intermittently fail
+from GitHub, and Trendlyne returns an AWS WAF CAPTCHA. Historical NSE data is
+available through separate local collection. Trendlyne public redistribution
+rights also remain unqualified. BSE actions remain forthcoming metadata only.
+The Trendlyne collector respects `trendlyne.com/robots.txt` (`Crawl-delay: 1`)
+and uses the documented Chrome-profile transport; a challenge is reported as
+`UPSTREAM_CHALLENGE` and is never solved or bypassed. Run `market-data source`
+with `--lane <lane>` and `--output-dir <dir>` to stage a private local snapshot
+for direct ingestion by the deployed local scheduler; `--confirm-publication`
+is rejected with `SOURCE_LANE_LOCAL_ONLY`. Direct Postgres ingestion is owned
+by the deployed local ArthikaMF ingestion path, not by this repository's
+public data branch.

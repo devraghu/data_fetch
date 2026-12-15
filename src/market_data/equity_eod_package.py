@@ -28,8 +28,8 @@ from market_data.package_e import NORMALIZED_MEMBER, build_package_e_candidate, 
 from market_data.packages import encode
 from market_data.transport import Downloader, FetchError, OpenResponse, Response, https_response
 
-NSE_EQUITY_EOD_TASK = TaskKey("equity_eod", "nse", "github")
-BSE_EQUITY_EOD_TASK = TaskKey("equity_eod", "bse", "github")
+NSE_EQUITY_EOD_TASK = TaskKey("equity_eod", "nse", "local_direct")
+BSE_EQUITY_EOD_TASK = TaskKey("equity_eod", "bse", "local_direct")
 NSE_EQUITY_EOD_SOURCE_REF = "nse_cm_equity_bhavcopy_csv"
 BSE_EQUITY_EOD_SOURCE_REF = "bse_cm_equity_bhavcopy_csv"
 NSE_EQUITY_EOD_MAPPING_VERSION = "nse_equity_eod_udiff_legacy_v1"
@@ -273,11 +273,12 @@ def _rows(
     for bar in report.bars:
         identity = sha256(f"{exchange}\0{bar.source_key}\0{bar.series}".encode()).hexdigest()
         provider_key = f"{exchange.casefold()}_{identity[:32]}"
+        task = NSE_EQUITY_EOD_TASK if exchange == "NSE" else BSE_EQUITY_EOD_TASK
         row: contract.Document = {
             "schema_version": 1,
             "dataset_id": "equity_eod",
             "provider_id": exchange.casefold(),
-            "acquisition_route": "github",
+            "acquisition_route": task.acquisition_route,
             "subject": {
                 "kind": "listing",
                 "namespace": exchange.casefold(),

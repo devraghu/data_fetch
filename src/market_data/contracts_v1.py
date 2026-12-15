@@ -556,11 +556,12 @@ def _private_evidence_members(doc: Document) -> None:
             "nse",
             "local_direct",
         ) and doc["source_ref"] in {"nse_cm_udiff_bhavcopy_csv", "nse_cm_legacy_sgb_bhavcopy_csv"}
-        nse_equity_eod_zip = (dataset, doc["provider_id"], acquisition) == (
-            "equity_eod",
-            "nse",
-            "github",
-        ) and doc["source_ref"] == "nse_cm_equity_bhavcopy_csv"
+        nse_equity_eod_zip = (
+            dataset == "equity_eod"
+            and doc["provider_id"] == "nse"
+            and acquisition in {"github", "local_direct"}
+            and doc["source_ref"] == "nse_cm_equity_bhavcopy_csv"
+        )
         zip_source = (nse_sgb_zip or nse_equity_eod_zip) and all(
             item["role"] == "raw"
             for item in doc["members"]

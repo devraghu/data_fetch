@@ -346,7 +346,7 @@ def init_data_checkout(tmp_path: Path) -> Path:
 
 def test_source_lane_allowlist_and_grants_are_fixed() -> None:
     assert len(SOURCE_LANES) == 46
-    assert len(SOURCE_GRANTS) == 35
+    assert len(SOURCE_GRANTS) == 31
     assert SOURCE_LANES["amfi_scheme_master"].task.acquisition_route == "github"
     assert SOURCE_LANES["tigzig_scheme_master"].task.fields() == {
         "dataset_id": "mf_scheme_master",
@@ -363,8 +363,18 @@ def test_source_lane_allowlist_and_grants_are_fixed() -> None:
             for grant in SOURCE_GRANTS
         )
     assert SOURCE_LANES["nse_equity_master"].task.acquisition_route == "github"
-    assert SOURCE_LANES["nse_equity_eod"].task.fields()["provider_id"] == "nse"
-    assert SOURCE_LANES["bse_equity_eod"].task.fields()["provider_id"] == "bse"
+    for lane, provider in (
+        ("nse_equity_eod", "nse"),
+        ("bse_equity_eod", "bse"),
+        ("nse_sgb_quotes", "nse"),
+    ):
+        assert SOURCE_LANES[lane].task.fields()["provider_id"] == provider
+        assert SOURCE_LANES[lane].task.acquisition_route == "local_direct"
+        assert SOURCE_LANES[lane].local_only is True
+        assert all(
+            grant.task != SOURCE_LANES[lane].task
+            for grant in SOURCE_GRANTS
+        )
     assert SOURCE_LANES["nse_corporate_actions"].task.fields() == {
         "dataset_id": "corporate_actions",
         "provider_id": "nse",
@@ -2692,6 +2702,9 @@ def test_workflow_matrix_excludes_local_only_lanes() -> None:
         "trendlyne_profiles",
         "trendlyne_ter",
         "trendlyne_holdings",
+        "nse_equity_eod",
+        "bse_equity_eod",
+        "nse_sgb_quotes",
     ):
         assert f"lane: {lane}" not in workflow
 
@@ -4027,3 +4040,46 @@ def test_bse_equity_eod_keeps_non_session_html_explicitly_unavailable(
         )
     assert len(calls) == 3
     assert any(f"{day:%Y%m%d}" in url for url, _headers in calls)
+
+
+
+def test_participant_oi_uses_ist_date_boundary_for_previous_session(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import market_data.package_e_run as package_e_run
+
+    class FixedDateTime:
+        @staticmethod
+        def now(tz):
+            return datetime(2026, 11, 19, 21, 28, tzinfo=UTC).astimezone(tz)
+
+    monkeypatch.setattr(package_e_run, "datetime", FixedDateTime)
+    monkeypatch.setattr("market_data.transport.datetime", FixedDateTime)
+    raw = (
+        Path(__file__).resolve().parent / "fixtures" / "nse-participant-oi-19112026-v1.csv"
+    ).read_bytes()
+    calls: list[tuple[str, dict[str, str]]] = []
+    day = date(2026, 11, 19)
+    candidate = collect_candidate(
+        BlobStore(tmp_path),
+        lane="nse_participant_oi",
+        window=DateRange(day, day),
+        collector_commit="b" * 40,
+        registry=REGISTRY,
+        open_response=_single_response_transport(raw, "text/csv; charset=utf-8", calls),
+    )
+    assert len(calls) == 1
+    assert calls[0][0].endswith("fao_participant_oi_19112026.csv")
+    assert candidate.manifest["partitions"][0]["expected_range"] == {
+        "start": day.isoformat(),
+        "end": day.isoformat(),
+    }
+    with pytest.raises(ValueError, match="NSE_OI_WINDOW"):
+        collect_candidate(
+            BlobStore(tmp_path / "current"),
+            lane="nse_participant_oi",
+            window=DateRange(date(2026, 11, 20), date(2026, 11, 20)),
+            collector_commit="b" * 40,
+            registry=REGISTRY,
+            open_response=lambda *_args: pytest.fail("rejected IST current date must not fetch"),
+        )

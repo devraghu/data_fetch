@@ -130,13 +130,13 @@ SOURCE_LANES: dict[str, SourceLane] = {
         "equity_eod",
         "nse",
         "nse_cm_equity_bhavcopy_csv",
-        acquisition_route="github",
+        local_only=True,
     ),
     "bse_equity_eod": _lane(
         "equity_eod",
         "bse",
         "bse_cm_equity_bhavcopy_csv",
-        acquisition_route="github",
+        local_only=True,
     ),
     "nse_corporate_actions": _lane(
         "corporate_actions",
@@ -219,6 +219,7 @@ SOURCE_LANES: dict[str, SourceLane] = {
         "sgb_quotes",
         "nse",
         ("nse_cm_udiff_bhavcopy_csv", "nse_cm_legacy_sgb_bhavcopy_csv"),
+        local_only=True,
     ),
     "nse_participant_oi": _lane("flows_participant_oi", "nse", "nsccl_fao_participant_oi_csv"),
     "rbi_reference_fx": _lane("fx_rates", "rbi", "rbi_reference_rate_archive_html"),
