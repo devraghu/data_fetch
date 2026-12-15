@@ -550,29 +550,61 @@ def test_tigzig_master_is_identity_only_and_rebuilds_from_csv() -> None:
         verify_tigzig_scheme_master_candidate(candidate.manifest, tampered, REGISTRY)
 
 
-def test_tigzig_master_ignores_malformed_unmapped_primary_isin() -> None:
+def test_tigzig_master_maps_payout_and_reinvestment_isins_with_fallback() -> None:
     rows = list(csv.reader(io.StringIO(_tigzig_scheme_master_fixture().decode())))
     header = rows[0]
-    rows[1][header.index("isin")] = "NOTAPP"
-    rows[1][header.index("isin2")] = "INE002A01018"
+    payout = header.index("isin")
+    reinvestment = header.index("isin2")
+    code = header.index("scheme_code")
+    name = header.index("scheme_name")
+    rows[1][payout] = "INE002A01018"
+    rows[1][reinvestment] = "INE002A01026"
+    rows[2][payout] = "INE002A01034"
+    rows[2][reinvestment] = ""
+    third = list(rows[2])
+    third[code] = "1003"
+    third[name] = "Reinvestment Only Scheme"
+    third[payout] = ""
+    third[reinvestment] = "INE002A01042"
+    fourth = list(rows[2])
+    fourth[code] = "1004"
+    fourth[name] = "Malformed Primary Scheme"
+    fourth[payout] = "NOTAPP"
+    fourth[reinvestment] = ""
+    rows.extend([third, fourth])
     output = io.StringIO(newline="")
     writer = csv.writer(output, lineterminator="\n")
     writer.writerows(rows)
-    raw = output.getvalue().encode()
     timestamp = datetime(2026, 12, 5, tzinfo=ZoneInfo("Asia/Kolkata"))
     candidate = build_tigzig_scheme_master_candidate(
-        raw,
+        output.getvalue().encode(),
         requested=default_tigzig_scheme_master_window(date(2026, 12, 5)),
         fetched_at=timestamp,
         created_at=timestamp,
         collector_commit="b" * 40,
         registry=REGISTRY,
     )
-    normalized = rows_from_jsonl(candidate.members[NORMALIZED_MEMBER])
-    row = next(item for item in normalized if item["provider_key"] == "1001")
-    assert row["values"]["isin_growth"] is None
-    assert row["values"]["isin_payout"] is None
-    assert row["values"]["isin_reinvestment"] == "INE002A01018"
+    by_code = {
+        item["provider_key"]: item["values"]
+        for item in rows_from_jsonl(candidate.members[NORMALIZED_MEMBER])
+    }
+    assert (by_code["1001"]["isin_payout"], by_code["1001"]["isin_reinvestment"]) == (
+        "INE002A01018",
+        "INE002A01026",
+    )
+    assert (by_code["1002"]["isin_payout"], by_code["1002"]["isin_reinvestment"]) == (
+        "INE002A01034",
+        "INE002A01034",
+    )
+    assert (by_code["1003"]["isin_payout"], by_code["1003"]["isin_reinvestment"]) == (
+        None,
+        "INE002A01042",
+    )
+    assert (by_code["1004"]["isin_payout"], by_code["1004"]["isin_reinvestment"]) == (
+        None,
+        None,
+    )
+    assert all(values["isin_growth"] is None for values in by_code.values())
     verify_tigzig_scheme_master_candidate(candidate.manifest, candidate.members, REGISTRY)
 
 
