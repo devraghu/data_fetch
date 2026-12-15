@@ -1,5 +1,6 @@
 """Private Package E collection/staging primitives used by the manual runner."""
 
+import time as clock
 from calendar import monthrange
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -200,10 +201,12 @@ from market_data.equity_lifecycle_package import (
     verify_equity_lifecycle_candidate,
 )
 from market_data.transport import (
+    INVESTING_PAGE_HEADERS,
     Downloader,
     FetchError,
     OpenPostResponse,
     OpenResponse,
+    fred_cpi_response,
     https_post_response,
     https_response,
     investing_history_response,
@@ -223,6 +226,14 @@ from market_data.trendlyne_metadata_package import (
 FRED_CPI_ID = "INDCPIALLMINMEI"
 HANDBOOK_LANES = {"rbi_handbook_policy", "rbi_handbook_reserve_ratio"}
 NSE_OI_BACKFILL_MAX_DAYS = 30
+SOURCE_REQUEST_DELAY_SECONDS = 2.0
+
+
+def pace_source_request() -> None:
+    """Sleep once before one provider request for paced macro/page lanes."""
+    clock.sleep(SOURCE_REQUEST_DELAY_SECONDS)
+
+
 # FRED series metadata: OECD Main Economic Indicators, EXPENDITURE=_T, REF_AREA=IND.
 FRED_CPI_IDENTITY = CpiSeriesIdentity("total_all_items", "india", "2015", "not_seasonally_adjusted")
 SEED_BUILDERS = {
@@ -990,14 +1001,12 @@ def _collect_investing_page(
         or window.end >= today
     ):
         raise ValueError("INVESTING_PAGE_WINDOW")
-    transport = investing_page_response if open_response is https_response else open_response
-    headers = {
-        "Accept": "text/html,application/xhtml+xml",
-        "User-Agent": (
-            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
-            "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/153.0.0.0 Safari/537.36"
-        ),
-    }
+    if open_response is https_response:
+        pace_source_request()
+        transport = investing_page_response
+    else:
+        transport = open_response
+    headers = dict(INVESTING_PAGE_HEADERS)
     chunks = bytearray()
     with transport(CANONICAL_HREF, headers, 30) as response:
         if response.status != 200:
@@ -1603,6 +1612,9 @@ def _collect_macro(
         host = "fred.stlouisfed.org"
         url = f"https://{host}/graph/fredgraph.csv?id={FRED_CPI_ID}&cosd={window.start}&coed={window.end}"
         media, size = "text/csv", 64 * 1024
+        if open_response is https_response:
+            pace_source_request()
+            open_response = fred_cpi_response
     elif lane == "oecd_cpi":
         validate_oecd_window(window)
         host = "sdmx.oecd.org"

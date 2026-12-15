@@ -112,10 +112,15 @@ from market_data.source_publication import (
     validate_data_checkout,
 )
 from market_data.transport import (
+    CHROME_BROWSER_USER_AGENT,
+    FRED_CPI_HEADERS,
+    INVESTING_PAGE_HEADERS,
     TRENDLYNE_TAB_QUERY_TEMPLATES,
     Downloader,
     FetchError,
     _trusted_host,
+    fred_cpi_response,
+    investing_page_response,
     trendlyne_response,
 )
 from market_data.trendlyne_metadata_package import (
@@ -3486,6 +3491,227 @@ def test_fred_cpi_collection_accepts_latest_complete_calendar_month(
                 "the incomplete current month must fail before transport"
             ),
         )
+
+
+def test_fred_cpi_transport_uses_chrome_profile_with_browser_headers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from curl_cffi import requests
+
+    calls: dict[str, object] = {}
+
+    class Response:
+        status_code = 200
+        headers = {}
+
+        def iter_content(self, **_kwargs):
+            return iter((b"observation_date,INDCPIALLMINMEI\n2025-03-01,210.0\n",))
+
+        def close(self):
+            return None
+
+    def fake_get(url: str, **kwargs):
+        calls["url"] = url
+        calls.update(kwargs)
+        return Response()
+
+    url = (
+        "https://fred.stlouisfed.org/graph/fredgraph.csv?"
+        "id=INDCPIALLMINMEI&cosd=2025-03-01&coed=2025-03-31"
+    )
+    monkeypatch.setattr(requests, "get", fake_get)
+    with fred_cpi_response(
+        url, {"Accept": "text/csv", "Accept-Encoding": "identity"}, 5
+    ) as response:
+        assert response.read1(256).startswith(b"observation_date")
+
+    assert calls["url"] == url
+    assert calls["impersonate"] == "chrome"
+    assert calls["allow_redirects"] is False
+    headers = calls["headers"]
+    assert headers["Accept-Encoding"] == "identity"
+    for key, value in FRED_CPI_HEADERS.items():
+        assert headers[key] == value
+    assert headers["User-Agent"] == CHROME_BROWSER_USER_AGENT
+    assert not {"Cookie", "Authorization", "Proxy-Authorization"} & set(headers)
+    with pytest.raises(FetchError, match="UNTRUSTED_URL"):
+        with fred_cpi_response("https://example.test/graph/fredgraph.csv", {}, 5):
+            pass
+
+
+def test_fred_cpi_collection_accepts_application_csv_and_paces_request(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from contextlib import contextmanager
+
+    from market_data import package_e_run
+
+    sleeps: list[float] = []
+    calls: list[tuple[str, object, float]] = []
+
+    class FixtureResponse:
+        status = 200
+
+        def __init__(self) -> None:
+            self.content = (
+                b"observation_date,INDCPIALLMINMEI\n2025-03-01,210.0\n"
+            )
+            self.remaining = self.content
+
+        def getheader(self, name: str):
+            if name == "Content-Type":
+                return "application/csv"
+            if name == "Content-Length":
+                return str(len(self.content))
+            return None
+
+        def read1(self, size: int) -> bytes:
+            chunk, self.remaining = self.remaining[:size], self.remaining[size:]
+            return chunk
+
+    @contextmanager
+    def opened(url: str, headers, timeout: float):
+        calls.append((url, headers, timeout))
+        yield FixtureResponse()
+
+    monkeypatch.setattr(package_e_run.clock, "sleep", lambda seconds: sleeps.append(seconds))
+    monkeypatch.setattr(package_e_run, "fred_cpi_response", opened)
+    candidate = collect_candidate(
+        BlobStore(tmp_path / "fred-paced"),
+        lane="fred_cpi",
+        window=DateRange(date(2025, 3, 1), date(2025, 3, 31)),
+        collector_commit="b" * 40,
+        registry=REGISTRY,
+    )
+    assert sleeps == [2.0]
+    assert package_e_run.SOURCE_REQUEST_DELAY_SECONDS == 2.0
+    assert len(calls) == 1 and calls[0][0].startswith(
+        "https://fred.stlouisfed.org/graph/fredgraph.csv?"
+    )
+    assert calls[0][1]["Accept-Encoding"] == "identity"
+    assert candidate.manifest["partitions"][0]["observed_count"] == 1
+
+
+def test_investing_page_transport_uses_browser_navigation_headers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from curl_cffi import requests
+
+    calls: dict[str, object] = {}
+
+    class Response:
+        status_code = 200
+        headers = {}
+
+        def iter_content(self, **_kwargs):
+            return iter((b"<html>page</html>",))
+
+        def close(self):
+            return None
+
+    def fake_get(url: str, **kwargs):
+        calls["url"] = url
+        calls.update(kwargs)
+        return Response()
+
+    monkeypatch.setattr(requests, "get", fake_get)
+    with investing_page_response(
+        "https://www.investing.com/rates-bonds/india-10-year-bond-yield-historical-data",
+        {"Accept": "text/html"},
+        5,
+    ) as response:
+        assert response.read1(64) == b"<html>page</html>"
+
+    assert calls["impersonate"] == "chrome"
+    assert calls["allow_redirects"] is False
+    headers = calls["headers"]
+    for key, value in INVESTING_PAGE_HEADERS.items():
+        assert headers[key] == value
+    assert headers["User-Agent"] == CHROME_BROWSER_USER_AGENT
+    assert not {"Cookie", "Authorization", "Proxy-Authorization"} & set(headers)
+
+
+def test_investing_page_collection_paces_and_uses_browser_transport(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from contextlib import contextmanager
+
+    from market_data import package_e_run
+
+    day = datetime.now(UTC).date() - timedelta(days=2)
+    payload = {
+        "props": {
+            "pageProps": {
+                "state": {
+                    "historicalDataStore": {
+                        "historicalData": {
+                            "data": [
+                                {
+                                    "rowDateTimestamp": f"{day.isoformat()}T00:00:00Z",
+                                    "last_openRaw": "7.2000",
+                                    "last_maxRaw": "7.4000",
+                                    "last_minRaw": "7.1000",
+                                    "last_closeRaw": "7.3000",
+                                    "change_precentRaw": "-0.2000",
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        }
+    }
+    raw = (
+        '<html><head><link rel="canonical" '
+        'href="https://www.investing.com/rates-bonds/'
+        'india-10-year-bond-yield-historical-data"></head><body>'
+        f'<script id="__NEXT_DATA__" type="application/json">{json.dumps(payload)}</script>'
+        "</body></html>"
+    ).encode()
+
+    class FixtureResponse:
+        status = 200
+
+        def __init__(self) -> None:
+            self.remaining = raw
+
+        def getheader(self, name: str):
+            if name == "Content-Type":
+                return "text/html; charset=utf-8"
+            if name == "Content-Length":
+                return str(len(raw))
+            return None
+
+        def read1(self, size: int) -> bytes:
+            chunk, self.remaining = self.remaining[:size], self.remaining[size:]
+            return chunk
+
+    sleeps: list[float] = []
+    calls: list[tuple[str, object, float]] = []
+
+    @contextmanager
+    def opened(url: str, headers, timeout: float):
+        calls.append((url, headers, timeout))
+        yield FixtureResponse()
+
+    monkeypatch.setattr(package_e_run.clock, "sleep", lambda seconds: sleeps.append(seconds))
+    monkeypatch.setattr(package_e_run, "investing_page_response", opened)
+    candidate = collect_candidate(
+        BlobStore(tmp_path / "investing-paced"),
+        lane="investing_10y_page",
+        window=DateRange(day, day),
+        collector_commit="b" * 40,
+        registry=REGISTRY,
+    )
+    assert sleeps == [2.0]
+    assert len(calls) == 1
+    assert calls[0][0] == (
+        "https://www.investing.com/rates-bonds/india-10-year-bond-yield-historical-data"
+    )
+    for key, value in INVESTING_PAGE_HEADERS.items():
+        assert calls[0][1][key] == value
+    assert calls[0][1]["User-Agent"] == CHROME_BROWSER_USER_AGENT
+    assert candidate.manifest["partitions"][0]["observed_count"] == 1
 
 
 def test_cli_preserves_stable_collection_error_code(

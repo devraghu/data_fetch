@@ -176,6 +176,39 @@ def https_response(
             exchange.connection.close()
 
 
+CHROME_BROWSER_USER_AGENT = (
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/153.0.0.0 Safari/537.36"
+)
+INVESTING_PAGE_HEADERS = {
+    "Accept": (
+        "text/html,application/xhtml+xml,application/xml;q=0.9,"
+        "image/avif,image/webp,image/apng,*/*;q=0.8"
+    ),
+    "Accept-Language": "en-US,en;q=0.9",
+    "Cache-Control": "max-age=0",
+    "Referer": "https://www.investing.com/rates-bonds/india-10-year-bond-yield",
+    "Sec-Fetch-Dest": "document",
+    "Sec-Fetch-Mode": "navigate",
+    "Sec-Fetch-Site": "same-origin",
+    "Sec-Fetch-User": "?1",
+    "Upgrade-Insecure-Requests": "1",
+    "User-Agent": CHROME_BROWSER_USER_AGENT,
+}
+FRED_CPI_HOST = "fred.stlouisfed.org"
+FRED_CPI_HEADERS = {
+    "Accept": "text/csv,application/csv,text/plain;q=0.9,*/*;q=0.8",
+    "Accept-Language": "en-US,en;q=0.9",
+    "Referer": "https://fred.stlouisfed.org/series/INDCPIALLMINMEI",
+    "Sec-Fetch-Dest": "document",
+    "Sec-Fetch-Mode": "navigate",
+    "Sec-Fetch-Site": "same-origin",
+    "Sec-Fetch-User": "?1",
+    "Upgrade-Insecure-Requests": "1",
+    "User-Agent": CHROME_BROWSER_USER_AGENT,
+}
+
+
 @contextmanager
 def investing_page_response(
     url: str,
@@ -185,7 +218,9 @@ def investing_page_response(
     """Fetch the one approved Investing.com page with Chrome impersonation.
 
     Response bytes remain in memory for immediate sanitization; callers must
-    not persist this token-bearing HTML.
+    not persist this token-bearing HTML. Fixed browser navigation headers are
+    supplied for the edge; no cookies, credentials or challenge handling are
+    added.
     """
     from urllib.parse import urlsplit
 
@@ -199,7 +234,27 @@ def investing_page_response(
         or target.fragment
     ):
         raise FetchError("UNTRUSTED_URL")
-    with _cffi_response(url, headers, timeout, _INVESTING_PAGE_RESPONSE_LIMIT) as response:
+    request_headers = dict(headers) | INVESTING_PAGE_HEADERS
+    with _cffi_response(url, request_headers, timeout, _INVESTING_PAGE_RESPONSE_LIMIT) as response:
+        yield response
+
+
+@contextmanager
+def fred_cpi_response(
+    url: str,
+    headers: Mapping[str, str],
+    timeout: float,
+) -> Iterator[Response]:
+    """Fetch the fixed FRED CPI CSV with Chrome negotiation and bounded memory.
+
+    FRED's edge stalls or resets some non-browser TLS/HTTP profiles. This
+    route uses the documented Chrome profile with fixed non-secret browser
+    headers; it sends no cookies, credentials or retries and allows no
+    alternate URL or provider fallback.
+    """
+    _trusted_host(url, frozenset({FRED_CPI_HOST}), package_e_query="fred_cpi")
+    request_headers = dict(headers) | FRED_CPI_HEADERS
+    with _cffi_response(url, request_headers, timeout, 64 * 1024) as response:
         yield response
 
 
@@ -787,7 +842,11 @@ def _check_response(
     if etag and response.getheader("ETag") != etag:
         raise FetchError("OBJECT_CHANGED")
     content_type = (response.getheader("Content-Type") or "").split(";", 1)[0]
-    if content_type.strip().lower() != media:
+    content_type = content_type.strip().lower()
+    # FRED's fredgraph.csv route currently labels CSV as application/csv.
+    # Accept that standard alias with the same CSV payload inspection.
+    accepted_media = {media, "application/csv"} if media == "text/csv" else {media}
+    if content_type not in accepted_media:
         raise FetchError("CONTENT_TYPE")
     if response.getheader("Content-Encoding") not in (None, "identity"):
         raise FetchError("CONTENT_ENCODING")
