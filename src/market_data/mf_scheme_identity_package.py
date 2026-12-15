@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import re
+from collections.abc import Mapping
 from datetime import UTC, date, datetime
 from hashlib import sha256
 from io import StringIO
@@ -19,7 +20,7 @@ from market_data.transport import Downloader, OpenResponse, https_response
 
 TIGZIG_SCHEME_MASTER_TASK = TaskKey("mf_scheme_master", "tigzig", "github")
 TIGZIG_SCHEME_MASTER_SOURCE_REF = "tigzig_mf_scheme_master_latest_snapshot_csv"
-TIGZIG_SCHEME_MASTER_MAPPING_VERSION = "tigzig_mf_scheme_master_csv_v2"
+TIGZIG_SCHEME_MASTER_MAPPING_VERSION = "tigzig_mf_scheme_master_csv_v3"
 TIGZIG_SCHEME_MASTER_URL = "https://api.tigzig.com/mf/v1/download?format=latest"
 TIGZIG_SCHEME_MASTER_HOST = "api.tigzig.com"
 TIGZIG_SCHEME_MASTER_RAW_MEMBER = "raw/tigzig_mf_latest.csv"
@@ -120,6 +121,20 @@ def _optional_source_isin(value: str) -> str | None:
     return text
 
 
+def _mapped_isins(
+    source: Mapping[str, str],
+) -> tuple[str | None, str | None, str | None]:
+    """Return (isin_growth, isin_reinvestment, isin_payout) for the scheme option."""
+    option = source["scheme_option"].strip().casefold()
+    if option not in {"growth", "idcw"}:
+        return None, None, None
+    primary = _optional_source_isin(source["isin"])
+    reinvestment = _optional_isin(source["isin2"], "isin2")
+    if option == "growth":
+        return primary, reinvestment, None
+    return None, reinvestment, primary
+
+
 def _check_source_date(value: str, field: str) -> None:
     text = value.strip()
     if not text:
@@ -167,10 +182,10 @@ def _read_csv(raw: bytes) -> list[dict[str, str]]:
                 raise CollectorError("TIGZIG_SCHEME_MASTER_IS_STALE")
             for field in ("first_date", "last_date", "aaum_quarter_end", "nav_date"):
                 _check_source_date(row[field], field)
-            # `isin2` is the reinvestment-payout ISIN and is validated strictly.
-            # The source also contains malformed primary `isin` values; they
-            # remain only in raw evidence and normalize as unavailable.
-            _optional_isin(row["isin2"], "isin2")
+            # Validate mapped ISINs early only for Growth/IDCW options; Bonus/
+            # Other/blank options ignore source ISIN columns. Malformed primary
+            # `isin` values remain only in raw evidence and normalize as unavailable.
+            _mapped_isins(row)
             rows.append(row)
             if len(rows) > TIGZIG_SCHEME_MASTER_ROW_LIMIT:
                 raise CollectorError("TIGZIG_SCHEME_MASTER_ROW_LIMIT")
@@ -206,11 +221,12 @@ def _metadata(raw: bytes, *, capture_day: date, row_count: int) -> bytes:
                 "scheme_type",
                 "scheme_plan",
                 "scheme_option",
-                "isin_as_isin_payout",
-                "isin2_as_isin_reinvestment_with_isin_fallback",
+                "growth_option_isin_as_isin_growth",
+                "idcw_option_isin_as_isin_payout",
+                "isin2_as_isin_reinvestment_for_growth_idcw",
             ],
             "not_normalized": [
-                "isin_growth (the feed provides dividend-payout and reinvestment-payout ISINs)",
+                "ISIN fields for Bonus/Other/blank scheme options (ignored; retained only in raw CSV)",
                 "malformed source ISIN values (retained in raw CSV; malformed primary isin is unavailable)",
                 "first_date and last_date (NAV-history bounds, not scheme lifecycle dates)",
                 "is_active (45-day NAV-recency heuristic)",
@@ -225,10 +241,11 @@ def _metadata(raw: bytes, *, capture_day: date, row_count: int) -> bytes:
                 "liquidation, AMC-transfer, or terminal-status event is inferred.",
                 "The source publishes no build timestamp in this file; capture_day is the "
                 "collector's Asia/Kolkata date, not a claimed source-effective date.",
-                "Operator clarification: source isin is the dividend-payout ISIN and isin2 "
-                "is the reinvestment-payout ISIN for the same fund; isin_reinvestment falls "
-                "back to a valid isin when isin2 is blank. NAV data links by scheme_code, "
-                "not ISIN.",
+                "Operator clarification: source isin is the option-dependent ISIN Div "
+                "Payout/ISIN Growth column and isin2 is the ISIN Div Reinvestment column. "
+                "Growth maps isin to isin_growth; IDCW maps isin to isin_payout; Growth and "
+                "IDCW map isin2 to isin_reinvestment. Bonus/Other/blank options have no ISIN "
+                "mapping. NAV data links by scheme_code for all schemes.",
                 "The provider's terms and underlying AMFI data terms remain applicable.",
             ],
         }
@@ -246,12 +263,7 @@ def _rows(
     output = []
     for source in _read_csv(raw):
         code = source["scheme_code"]
-        payout_isin = _optional_source_isin(source["isin"])
-        reinvestment_isin = (
-            _optional_isin(source["isin2"], "isin2")
-            if source["isin2"].strip()
-            else payout_isin
-        )
+        growth_isin, reinvestment_isin, payout_isin = _mapped_isins(source)
         values = {
             "scheme_code": code,
             "amc": _amc_identity(source["amc"]),
@@ -261,7 +273,7 @@ def _rows(
             "product_type": _optional_text(source["scheme_type"]),
             "plan": _optional_text(source["scheme_plan"]),
             "option": _optional_text(source["scheme_option"]),
-            "isin_growth": None,
+            "isin_growth": growth_isin,
             "isin_reinvestment": reinvestment_isin,
             "isin_payout": payout_isin,
             # first_date is the first NAV date, not an evidenced launch date.

@@ -550,28 +550,50 @@ def test_tigzig_master_is_identity_only_and_rebuilds_from_csv() -> None:
         verify_tigzig_scheme_master_candidate(candidate.manifest, tampered, REGISTRY)
 
 
-def test_tigzig_master_maps_payout_and_reinvestment_isins_with_fallback() -> None:
+def test_tigzig_master_maps_isins_by_option_and_ignores_other_options() -> None:
+    from market_data import contracts_v1 as contract
+
+    def valid_isin(prefix: str) -> str:
+        for digit in "0123456789":
+            value = prefix + digit
+            try:
+                contract.isin(value)
+            except ValueError:
+                continue
+            return value
+        raise AssertionError("no valid ISIN check digit")
+
+    growth_isin = valid_isin("INE002A0101")
+    growth_reinvest = valid_isin("INE002A0102")
+    payout_isin = valid_isin("INE002A0103")
+    payout_reinvest = valid_isin("INE002A0104")
+    idcw_only = valid_isin("INE002A0105")
+    growth_only_reinvest = valid_isin("INE002A0106")
+    bonus_isin = valid_isin("INE002A0107")
+    other_isin = valid_isin("INE002A0108")
+    blank_isin = valid_isin("INE002A0109")
     rows = list(csv.reader(io.StringIO(_tigzig_scheme_master_fixture().decode())))
     header = rows[0]
-    payout = header.index("isin")
-    reinvestment = header.index("isin2")
-    code = header.index("scheme_code")
-    name = header.index("scheme_name")
-    rows[1][payout] = "INE002A01018"
-    rows[1][reinvestment] = "INE002A01026"
-    rows[2][payout] = "INE002A01034"
-    rows[2][reinvestment] = ""
-    third = list(rows[2])
-    third[code] = "1003"
-    third[name] = "Reinvestment Only Scheme"
-    third[payout] = ""
-    third[reinvestment] = "INE002A01042"
-    fourth = list(rows[2])
-    fourth[code] = "1004"
-    fourth[name] = "Malformed Primary Scheme"
-    fourth[payout] = "NOTAPP"
-    fourth[reinvestment] = ""
-    rows.extend([third, fourth])
+    template = rows[1]
+    index = {name: header.index(name) for name in ("scheme_code", "scheme_name", "scheme_option", "isin", "isin2")}
+
+    def add(code: str, name: str, option: str, primary: str, second: str) -> None:
+        row = list(template)
+        row[index["scheme_code"]] = code
+        row[index["scheme_name"]] = name
+        row[index["scheme_option"]] = option
+        row[index["isin"]] = primary
+        row[index["isin2"]] = second
+        rows.append(row)
+
+    add("1003", "Growth Scheme", "Growth", growth_isin, growth_reinvest)
+    add("1004", "IDCW Scheme", "IDCW", payout_isin, payout_reinvest)
+    add("1005", "IDCW Only Scheme", "IDCW", idcw_only, "")
+    add("1006", "Growth Reinvestment Only", "Growth", "", growth_only_reinvest)
+    add("1007", "Bonus Scheme", "Bonus", bonus_isin, bonus_isin)
+    add("1008", "Other Scheme", "Other", other_isin, "NOTAPP")
+    add("1009", "Blank Option Scheme", " ", blank_isin, blank_isin)
+    add("1010", "Malformed Growth Primary", "Growth", "NOTAPP", growth_reinvest)
     output = io.StringIO(newline="")
     writer = csv.writer(output, lineterminator="\n")
     writer.writerows(rows)
@@ -588,23 +610,22 @@ def test_tigzig_master_maps_payout_and_reinvestment_isins_with_fallback() -> Non
         item["provider_key"]: item["values"]
         for item in rows_from_jsonl(candidate.members[NORMALIZED_MEMBER])
     }
-    assert (by_code["1001"]["isin_payout"], by_code["1001"]["isin_reinvestment"]) == (
-        "INE002A01018",
-        "INE002A01026",
-    )
-    assert (by_code["1002"]["isin_payout"], by_code["1002"]["isin_reinvestment"]) == (
-        "INE002A01034",
-        "INE002A01034",
-    )
-    assert (by_code["1003"]["isin_payout"], by_code["1003"]["isin_reinvestment"]) == (
-        None,
-        "INE002A01042",
-    )
-    assert (by_code["1004"]["isin_payout"], by_code["1004"]["isin_reinvestment"]) == (
-        None,
-        None,
-    )
-    assert all(values["isin_growth"] is None for values in by_code.values())
+
+    def isins(code: str) -> tuple[str | None, str | None, str | None]:
+        values = by_code[code]
+        return (
+            values["isin_growth"],
+            values["isin_reinvestment"],
+            values["isin_payout"],
+        )
+
+    assert isins("1003") == (growth_isin, growth_reinvest, None)
+    assert isins("1004") == (None, payout_reinvest, payout_isin)
+    assert isins("1005") == (None, None, idcw_only)
+    assert isins("1006") == (None, growth_only_reinvest, None)
+    for code in ("1007", "1008", "1009"):
+        assert isins(code) == (None, None, None)
+    assert isins("1010") == (None, growth_reinvest, None)
     verify_tigzig_scheme_master_candidate(candidate.manifest, candidate.members, REGISTRY)
 
 
