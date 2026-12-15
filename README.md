@@ -103,8 +103,9 @@ gates, not this fixture CLI.
 ### `data` branch runner storage
 
 The public `data` branch is the authoritative destination for permitted
-source-runner snapshots. The legacy AM mirror remains under `arthikamf/am/`;
-new snapshots use
+source-runner snapshots. The legacy AM mirror remains under `arthikamf/am/`
+and its scheduled workflow retains all dated `archive/YYYY-MM-DD/` snapshots
+indefinitely for now (age pruning was removed on 2026-12-15); new snapshots use
 `datasets/<dataset>/<provider>/<route>/<snapshot-id>/` and include a JSON
 manifest with the payload. A complete snapshot is copied and committed
 atomically. `scripts/publish_data_branch.py` scopes each write to one

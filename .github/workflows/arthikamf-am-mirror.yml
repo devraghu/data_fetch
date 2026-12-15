@@ -58,7 +58,7 @@ jobs:
         run: |
           python scripts/am_validate.py --input publish/arthikamf/am/latest --raw-only
 
-      - name: Merge prior archive and prune retention
+      - name: Merge prior archive and retain all snapshots
         run: |
           set -euo pipefail
           mkdir -p publish/arthikamf/am/archive
@@ -73,20 +73,8 @@ jobs:
             cp -R data-branch/arthikamf/am/discovery/. publish/arthikamf/am/discovery/
           fi
           SNAPSHOT_DATE="$(date -u +%F)"
-          CUTOFF_DATE="$(date -u -d '7 days ago' +%F)"
           rm -rf "publish/arthikamf/am/archive/$SNAPSHOT_DATE"
           cp -R publish/arthikamf/am/latest "publish/arthikamf/am/archive/$SNAPSHOT_DATE"
-          for path in publish/arthikamf/am/archive/*; do
-            [ -d "$path" ] || continue
-            day="$(basename "$path")"
-            case "$day" in
-              ????-??-??) ;;
-              *) continue ;;
-            esac
-            if [ "$day" \< "$CUTOFF_DATE" ]; then
-              rm -rf "$path"
-            fi
-          done
 
       - name: Publish latest data branch
         run: |

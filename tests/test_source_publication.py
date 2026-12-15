@@ -2761,6 +2761,20 @@ def test_workflow_schedule_is_lane_specific_and_excludes_local_only_lanes() -> N
     assert workflow_matrix("push", "") == {"include": []}
 
 
+def test_am_mirror_workflow_retains_all_archive_snapshots() -> None:
+    root = Path(__file__).resolve().parents[1]
+    workflow = (root / ".github/workflows/arthikamf-am-mirror.yml").read_text(
+        encoding="utf-8"
+    )
+    assert "retain all snapshots" in workflow
+    assert "CUTOFF_DATE" not in workflow
+    assert "7 days ago" not in workflow
+    assert "prune retention" not in workflow
+    assert 'cp -R data-branch/arthikamf/am/archive/. publish/arthikamf/am/archive/' in workflow
+    assert 'cp -R publish/arthikamf/am/latest "publish/arthikamf/am/archive/$SNAPSHOT_DATE"' in workflow
+    assert "publish_data_branch.py" in workflow
+
+
 def test_cli_stages_local_only_trendlyne_without_publication(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
