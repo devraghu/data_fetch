@@ -29,7 +29,15 @@ _SNAPSHOT_PREFIX = "source-"
 _TIMESTAMP_FIELDS = ("created_at", "fetched_at")
 _NORMALIZED_MEMBER = "normalized/observations.jsonl"
 PUBLIC_HTML_EVIDENCE_LANES = frozenset(
-    {"groww_cash_flows", "nsdl_fpi", "rbi_reference_fx"}
+    {
+        "groww_cash_flows",
+        "nsdl_fpi",
+        "rbi_handbook_policy",
+        "rbi_handbook_reserve_ratio",
+        "rbi_policy_notice",
+        "rbi_reference_fx",
+        "rbi_sgb_event",
+    }
 )
 
 
@@ -447,11 +455,63 @@ def collect_source(
             registry=registry,
             document_id=document_id,
         )
+    _validate_source_candidate(candidate, spec)
+    return candidate
+
+
+def _validate_source_candidate(candidate: CandidatePackage, spec: SourceLane) -> None:
     if any(candidate.manifest.get(key) != value for key, value in spec.task.fields().items()):
         raise SourcePublicationError("SOURCE_TASK_MISMATCH")
     if candidate.manifest.get("source_ref") not in spec.source_refs:
         raise SourcePublicationError("SOURCE_REF_NOT_GRANTED")
-    return candidate
+
+
+def collect_source_documents(
+    store: BlobStore,
+    *,
+    lane: str,
+    window: DateRange,
+    collector_commit: str,
+    registry: contract.Document,
+    open_response: object | None = None,
+    open_post_response: object | None = None,
+) -> tuple[tuple[CandidatePackage, ...], tuple[date, ...]]:
+    """Discover and collect one document lane over a bounded date window."""
+    spec = SOURCE_LANES.get(lane)
+    if spec is None:
+        raise SourcePublicationError("SOURCE_LANE_NOT_ALLOWED")
+    if not spec.document_id_required:
+        raise SourcePublicationError("SOURCE_DOCUMENT_LANE_REQUIRED")
+    from market_data.transport import https_post_response, https_response
+
+    get = https_response if open_response is None else open_response
+    post = https_post_response if open_post_response is None else open_post_response
+    if lane == "rbi_policy_notice":
+        from market_data.package_e_run import collect_rbi_policy_notices
+
+        candidates, missing = collect_rbi_policy_notices(
+            store,
+            requested=window,
+            collector_commit=collector_commit,
+            registry=registry,
+            open_response=get,
+            open_post_response=post,
+        )
+    elif lane == "rbi_sgb_event":
+        from market_data.package_e_run import collect_rbi_sgb_events
+
+        candidates, missing = collect_rbi_sgb_events(
+            store,
+            requested=window,
+            collector_commit=collector_commit,
+            registry=registry,
+            open_response=get,
+        )
+    else:
+        raise SourcePublicationError("SOURCE_LANE_NOT_ALLOWED")
+    for candidate in candidates:
+        _validate_source_candidate(candidate, spec)
+    return tuple(candidates), tuple(missing)
 
 
 def public_candidate(
@@ -621,6 +681,144 @@ def _reuse_existing_manifest(
     return CandidatePackage(old_manifest, old_members)
 
 
+_SEMANTIC_IDENTITY_FIELDS = (
+    "schema_version",
+    "dataset_id",
+    "provider_id",
+    "acquisition_route",
+    "delivery_host",
+    "classification",
+    "source_ref",
+    "rights_ref",
+    "lineage_group",
+    "collector_version",
+    "mapping_version",
+    "normalization_version",
+    "selection_policy_version",
+    "frequency",
+    "unit",
+    "basis",
+    "kind",
+    "quality",
+    "errors",
+)
+_SEMANTIC_PARTITION_EXCLUDED = frozenset({"expected_range", "partition_id"})
+
+
+def _semantic_view(manifest: contract.Document, normalized: bytes) -> contract.Document:
+    stable_normalized = _stable_member_bytes(_NORMALIZED_MEMBER, normalized)
+    return {
+        "identity": {field: manifest.get(field) for field in _SEMANTIC_IDENTITY_FIELDS},
+        "raw_members": sorted(
+            [
+                member.get("path"),
+                member.get("content_type"),
+                member.get("role"),
+                member.get("sha256"),
+                member.get("size_bytes"),
+            ]
+            for member in manifest.get("members", [])
+            if isinstance(member, dict) and member.get("role") != "normalized"
+        ),
+        "normalized_sha256": sha256(stable_normalized).hexdigest(),
+        "normalized_size_bytes": len(stable_normalized),
+        "partitions": [
+            {
+                key: value
+                for key, value in partition.items()
+                if key not in _SEMANTIC_PARTITION_EXCLUDED
+            }
+            for partition in manifest.get("partitions", [])
+            if isinstance(partition, dict)
+        ],
+    }
+
+
+def _find_unchanged_snapshot(
+    candidate: CandidatePackage,
+    *,
+    repo: Path,
+    target: str,
+    registry: contract.Document,
+) -> Path | None:
+    """Find an existing snapshot with identical evidence and observations.
+
+    Fetch-time stamps, collector commit, expected request dates and partition
+    ids are not duplicate data. Raw evidence digests, normalized observations
+    and declared coverage semantics are compared before skipping publication.
+    """
+    parts = target.split("/")
+    if len(parts) != 5 or parts[0] != "datasets":
+        return None
+    base = _target_directory(repo, "/".join(parts[:4]))
+    if not base.is_dir() or base.is_symlink():
+        return None
+    current = sha256(
+        encode(_semantic_view(candidate.manifest, candidate.members[_NORMALIZED_MEMBER]))
+    ).hexdigest()
+    checked = 0
+    for directory in sorted(base.iterdir(), key=lambda item: item.name):
+        if directory.name == parts[4]:
+            continue
+        checked += 1
+        if checked > 1024:
+            return None
+        if directory.is_symlink() or not directory.is_dir():
+            return None
+        manifest_path = directory / "manifest.json"
+        if manifest_path.is_symlink() or not manifest_path.is_file():
+            return None
+        try:
+            if manifest_path.stat().st_size > 1024 * 1024:
+                return None
+            manifest = contract.strict_json(manifest_path.read_bytes())
+            contract.manifest(manifest, registry)
+        except (OSError, TypeError, ValueError):
+            return None
+        if (
+            manifest.get("kind") != "baseline"
+            or manifest.get("dataset_id") != candidate.manifest["dataset_id"]
+            or manifest.get("provider_id") != candidate.manifest["provider_id"]
+            or manifest.get("acquisition_route") != candidate.manifest["acquisition_route"]
+            or manifest.get("source_ref") != candidate.manifest["source_ref"]
+        ):
+            continue
+        normalized_member = next(
+            (
+                item
+                for item in manifest.get("members", [])
+                if isinstance(item, dict) and item.get("role") == "normalized"
+            ),
+            None,
+        )
+        if (
+            normalized_member is None
+            or normalized_member.get("path") != _NORMALIZED_MEMBER
+            or type(normalized_member.get("size_bytes")) is not int
+        ):
+            return None
+        normalized_path = directory / _NORMALIZED_MEMBER
+        if normalized_path.is_symlink() or not normalized_path.is_file():
+            return None
+        size_limit = max(0, normalized_member["size_bytes"]) + 1024
+        if normalized_path.stat().st_size > size_limit:
+            return None
+        try:
+            normalized = normalized_path.read_bytes()
+        except OSError:
+            return None
+        if (
+            len(normalized) != normalized_member["size_bytes"]
+            or sha256(normalized).hexdigest() != normalized_member.get("sha256")
+        ):
+            return None
+        if (
+            sha256(encode(_semantic_view(manifest, normalized))).hexdigest() == current
+        ):
+            return directory
+    return None
+
+
 def write_snapshot_directory(candidate: CandidatePackage, output: Path) -> Path:
     """Write a new validated snapshot directory without overwriting existing files."""
     if output.exists() or output.is_symlink():
@@ -688,8 +886,17 @@ def publish_snapshot(
     """Publish through the append-only writer and verify the fetched branch tree."""
     repo = validate_data_checkout(repo)
     target = _snapshot_path(candidate.manifest)
-    _target_directory(repo, target)
-    candidate = _reuse_existing_manifest(candidate, repo=repo, target=target, registry=registry)
+    target_path = _target_directory(repo, target)
+    if target_path.exists():
+        candidate = _reuse_existing_manifest(
+            candidate, repo=repo, target=target, registry=registry
+        )
+    else:
+        unchanged = _find_unchanged_snapshot(
+            candidate, repo=repo, target=target, registry=registry
+        )
+        if unchanged is not None:
+            return unchanged, _git(repo, "rev-parse", "HEAD"), "no_change"
 
     if output is not None:
         output = output.expanduser().absolute()

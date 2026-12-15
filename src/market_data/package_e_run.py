@@ -131,6 +131,7 @@ from market_data.package_e_oecd import (
 from market_data.package_e_rbi_macro import (
     FX_MEMBER,
     FX_SOURCE,
+    HANDBOOK_HISTORY_START,
     HANDBOOK_MEMBER,
     HANDBOOK_SOURCE,
     RbiHandbookNoChanges,
@@ -150,6 +151,7 @@ from market_data.package_e_sgb import (
     RBI_SGB_INDEX_BYTES_LIMIT,
     RBI_SGB_MASTER_SOURCE_REF,
     RBI_SGB_NOTIFICATION_BYTES_LIMIT,
+    RBI_SGB_PR_BYTES_LIMIT,
     build_icici_sgb_candidate,
     build_rbi_sgb_event_candidate,
     build_rbi_sgb_notification_candidate,
@@ -331,7 +333,6 @@ _ROLLING_LANES = (
         "jpy_inr",
         "rbi_policy_index",
     }
-    | HANDBOOK_LANES
     | BULLION_PROXY_LANES.keys()
 )
 
@@ -398,6 +399,10 @@ def default_collection_window(
             date(last_day.year, last_quarter_month, 1),
             last_day,
         )
+    if lane in {"rbi_policy_notice", "rbi_sgb_event"}:
+        return rolling_recovery_window(today)
+    if lane in HANDBOOK_LANES:
+        return DateRange(HANDBOOK_HISTORY_START, today)
     if lane in {"nse_cash_flows", "groww_cash_flows", "tigzig_fpi_daily"}:
         return rolling_recovery_window(today)
     if lane in _ROLLING_LANES:
@@ -1230,6 +1235,104 @@ def collect_rbi_policy_notices(
                 missing.extend(later for later in sorted(notices) if later > day)
                 break
     return tuple(candidates), tuple(missing)
+
+
+def collect_rbi_sgb_events(
+    store: BlobStore,
+    *,
+    requested: DateRange,
+    collector_commit: str,
+    registry: Document,
+    open_response: OpenResponse = https_response,
+) -> tuple[tuple[CandidatePackage, ...], tuple[date, ...]]:
+    """Discover RBI SGB redemption press releases in a bounded index window.
+
+    Index publication dates select candidate links only; each candidate's
+    observation date is parsed from its own retained press release rather than
+    synthesized from the index. A matched release that cannot be fetched or
+    validated is returned in the explicit missing-date list, never dropped.
+    """
+    if (
+        type(requested) is not DateRange
+        or requested.start > requested.end
+        or (requested.end - requested.start).days >= 30
+    ):
+        raise ValueError("RBI_SGB_EVENT_WINDOW")
+    host = "www.rbi.org.in"
+    downloader = Downloader(store, frozenset({host}), open_response=open_response)
+    index_receipt = downloader.fetch(
+        f"https://{host}/scripts/bs_swarnabharat.aspx",
+        "text/html",
+        limit=RBI_SGB_INDEX_BYTES_LIMIT,
+        validate=lambda _path: None,
+        timeout=10,
+        total_timeout=15,
+    )
+    entries = parse_rbi_sgb_index(store.verify(index_receipt.blob).read_bytes())
+    redemption = tuple(
+        entry
+        for entry in entries
+        if entry.kind == "press_release"
+        and entry.document_id is not None
+        and "sovereign gold bond" in entry.title.casefold()
+        and "redemption" in entry.title.casefold()
+    )
+    if any(entry.published is None for entry in redemption):
+        raise ValueError("RBI_SGB_EVENT_INDEX_DATE_UNKNOWN")
+    selected = tuple(
+        entry
+        for entry in redemption
+        if entry.published is not None and requested.start <= entry.published <= requested.end
+    )
+    document_ids = [entry.document_id for entry in selected]
+    if len(document_ids) != len(set(document_ids)):
+        raise ValueError("RBI_SGB_EVENT_INDEX_AMBIGUOUS")
+    candidates: list[CandidatePackage] = []
+    missing: list[date] = []
+    for entry in selected:
+        document_id = entry.document_id
+        if (
+            document_id is None
+            or not document_id.isdecimal()
+            or not 1 <= int(document_id) <= 99_999_999
+        ):
+            raise ValueError("RBI_SGB_EVENT_DOCUMENT_ID")
+        try:
+            receipt = downloader.fetch(
+                f"https://{host}/Scripts/BS_PressReleaseDisplay.aspx?prid={int(document_id)}",
+                "text/html",
+                limit=RBI_SGB_PR_BYTES_LIMIT,
+                validate=lambda _path: None,
+                timeout=10,
+                total_timeout=15,
+                package_e_query="rbi_notice",
+            )
+            candidates.append(
+                build_rbi_sgb_event_candidate(
+                    store.verify(receipt.blob).read_bytes(),
+                    raw_member="raw/rbi_sgb_event.html",
+                    evidence_media="text/html",
+                    fetched_at=receipt.fetched_at,
+                    created_at=datetime.now(UTC),
+                    collector_commit=collector_commit,
+                    registry=registry,
+                )
+            )
+        except (FetchError, ValueError) as error:
+            if entry.published is not None:
+                missing.append(entry.published)
+            if isinstance(error, FetchError) and (
+                error.status in {401, 403, 429} or error.retry_after is not None
+            ):
+                missing.extend(
+                    later.published
+                    for later in selected
+                    if entry.published is not None
+                    and later.published is not None
+                    and later.published > entry.published
+                )
+                break
+    return tuple(candidates), tuple(sorted(set(missing)))
 
 
 def collect_icici_sgb_terms(

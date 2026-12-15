@@ -614,6 +614,17 @@ def _private_evidence_members(doc: Document) -> None:
                     and doc["provider_id"] == "nsdl"
                     and doc["source_ref"] == "nsdl_fpi_yearwise_rpttype6_html"
                 )
+                or (
+                    dataset == "policy_rates"
+                    and doc["provider_id"] == "rbi"
+                    and doc["source_ref"]
+                    in {"rbi_press_release_notice_html", "rbi_handbook_table_40_html"}
+                )
+                or (
+                    dataset == "sgb_events"
+                    and doc["provider_id"] == "rbi"
+                    and doc["source_ref"] == "rbi_sgb_redemption_press_release_html"
+                )
             )
         )
         require(
@@ -622,7 +633,14 @@ def _private_evidence_members(doc: Document) -> None:
                 private_html
                 or (
                     public_html_grant
-                    and dataset in {"flows_cash", "flows_fpi_monthly", "fx_rates"}
+                    and dataset
+                    in {
+                        "flows_cash",
+                        "flows_fpi_monthly",
+                        "fx_rates",
+                        "policy_rates",
+                        "sgb_events",
+                    }
                 )
             )
             and acquisition == "local_direct"

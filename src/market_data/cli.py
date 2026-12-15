@@ -27,6 +27,7 @@ from market_data.source_publication import (
     SOURCE_LANES,
     SourcePublicationError,
     collect_source,
+    collect_source_documents,
     collector_commit,
     default_source_window,
     public_candidate,
@@ -192,7 +193,7 @@ def publish_test(argv: list[str]) -> int:
     )
 
 
-def source(argv: list[str]) -> int:
+def source(argv: list[str]) -> int:  # noqa: C901 - explicit single/discovery requests
     """Collect one fixed source lane; publication needs explicit confirmation."""
     parser = Parser(
         prog="market-data source",
@@ -209,7 +210,9 @@ def source(argv: list[str]) -> int:
     parser.add_argument("--dry-run", action="store_true", help="Validate the request only.")
     parser.add_argument("--output-dir", type=Path, help="Retain the prepared snapshot locally.")
     parser.add_argument("--confirm-publication", action="store_true")
-    parser.add_argument("--data-repo", type=Path, help="Clean checkout of devraghu/data_fetch:data.")
+    parser.add_argument(
+        "--data-repo", type=Path, help="Clean checkout of devraghu/data_fetch:data."
+    )
 
     try:
         args = parser.parse_args(argv)
@@ -220,8 +223,13 @@ def source(argv: list[str]) -> int:
         else:
             window = DateRange(parse_day(args.start), parse_day(args.end))
         lane = SOURCE_LANES[args.lane]
+        discover_documents = lane.document_id_required and args.document_id is None
         if lane.document_id_required:
-            if type(args.document_id) is not int or not 1 <= args.document_id <= 99_999_999:
+            if args.document_id is not None and (
+                type(args.document_id) is not int or not 1 <= args.document_id <= 99_999_999
+            ):
+                raise UsageError
+            if discover_documents and args.output_dir is not None:
                 raise UsageError
         elif args.document_id is not None:
             raise UsageError
@@ -266,6 +274,8 @@ def source(argv: list[str]) -> int:
         "task": SOURCE_LANES[args.lane].task.fields(),
         "requested": window.fields(),
     }
+    if discover_documents:
+        result["mode"] = "discover"
     if args.dry_run:
         return emit({**result, "state": "planned"}, 0)
 
@@ -273,6 +283,102 @@ def source(argv: list[str]) -> int:
     try:
         registry = load_registry()
         commit = collector_commit()
+        if discover_documents:
+            with tempfile.TemporaryDirectory(prefix="market-data-source-cas-") as root:
+                candidates, missing = collect_source_documents(
+                    BlobStore(Path(root)),
+                    lane=args.lane,
+                    window=window,
+                    collector_commit=commit,
+                    registry=registry,
+                )
+            stage = "validate"
+            documents: list[dict[str, object]] = []
+            for candidate in candidates:
+                public = public_candidate(candidate, lane=args.lane, registry=registry)
+                document: dict[str, object] = {
+                    "source_ref": public.manifest["source_ref"],
+                    "rights_ref": public.manifest["rights_ref"],
+                    "snapshot": public.manifest["snapshot_id"],
+                    "members": len(public.members),
+                }
+                if args.confirm_publication:
+                    stage = "publish"
+                    published_path, published_commit, state = publish_snapshot(
+                        public,
+                        repo=args.data_repo,
+                        registry=registry,
+                    )
+                    stored_snapshot = (
+                        published_path.name
+                        if published_path.name.startswith("source-")
+                        else public.manifest["snapshot_id"]
+                    )
+                    document.update(
+                        snapshot=stored_snapshot,
+                        state=state,
+                        stage="readback",
+                        repository="devraghu/data_fetch",
+                        path=(
+                            f"datasets/{public.manifest['dataset_id']}/"
+                            f"{public.manifest['provider_id']}/"
+                            f"{public.manifest['acquisition_route']}/"
+                            f"{stored_snapshot}"
+                        ),
+                        commit=published_commit,
+                    )
+                else:
+                    document["state"] = "prepared"
+                documents.append(document)
+            missing_dates = [day.isoformat() for day in missing]
+            if documents:
+                result.update(
+                    source_ref=documents[0]["source_ref"],
+                    rights_ref=documents[0]["rights_ref"],
+                )
+            elif len(SOURCE_LANES[args.lane].source_refs) == 1:
+                result["source_ref"] = next(iter(SOURCE_LANES[args.lane].source_refs))
+            result.update(
+                documents=documents,
+                collected=len(documents),
+                missing_dates=missing_dates,
+            )
+            if missing_dates:
+                return emit(
+                    {
+                        **result,
+                        "state": "failed",
+                        "stage": "collect",
+                        "code": "SOURCE_DOCUMENTS_INCOMPLETE",
+                    },
+                    1,
+                )
+            if not documents:
+                return emit(
+                    {
+                        **result,
+                        "state": "no_change",
+                        "stage": "collect",
+                        "code": "NO_SOURCE_CHANGES",
+                    },
+                    0,
+                )
+            if args.confirm_publication:
+                state = (
+                    "published"
+                    if any(item.get("state") == "published" for item in documents)
+                    else "no_change"
+                )
+                return emit(
+                    {
+                        **result,
+                        "state": state,
+                        "stage": "readback",
+                        "repository": "devraghu/data_fetch",
+                    },
+                    0,
+                )
+            return emit({**result, "state": "prepared", "stage": "validate"}, 0)
         with tempfile.TemporaryDirectory(prefix="market-data-source-cas-") as root:
             candidate = collect_source(
                 BlobStore(Path(root)),
@@ -299,15 +405,21 @@ def source(argv: list[str]) -> int:
         )
         if args.confirm_publication:
             stage = "publish"
-            _, published_commit, state = publish_snapshot(
+            published_path, published_commit, state = publish_snapshot(
                 candidate,
                 repo=args.data_repo,
                 registry=registry,
                 output=args.output_dir,
             )
+            stored_snapshot = (
+                published_path.name
+                if published_path.name.startswith("source-")
+                else candidate.manifest["snapshot_id"]
+            )
             return emit(
                 {
                     **result,
+                    "snapshot": stored_snapshot,
                     "state": state,
                     "stage": "readback",
                     "repository": "devraghu/data_fetch",
@@ -315,7 +427,7 @@ def source(argv: list[str]) -> int:
                         f"datasets/{candidate.manifest['dataset_id']}/"
                         f"{candidate.manifest['provider_id']}/"
                         f"{candidate.manifest['acquisition_route']}/"
-                        f"{candidate.manifest['snapshot_id']}"
+                        f"{stored_snapshot}"
                     ),
                     "commit": published_commit,
                 },

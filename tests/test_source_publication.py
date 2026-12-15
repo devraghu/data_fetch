@@ -2704,21 +2704,61 @@ def test_trendlyne_collection_uses_default_chrome_transport(
     assert seen["open_response"] is custom
 
 
-def test_workflow_matrix_excludes_local_only_lanes() -> None:
+def test_workflow_schedule_is_lane_specific_and_excludes_local_only_lanes() -> None:
+    import re
+
+    from market_data.source_schedule import (
+        WORKFLOW_LANE_SCHEDULES,
+        workflow_crons,
+        workflow_matrix,
+    )
+    from market_data.source_publication import SOURCE_LANES
+
     workflow = (
         Path(__file__).resolve().parents[1] / ".github/workflows/market-data-current.yml"
     ).read_text(encoding="utf-8")
+    publishable = {lane for lane, spec in SOURCE_LANES.items() if not spec.local_only}
+    local_only = {lane for lane, spec in SOURCE_LANES.items() if spec.local_only}
+    assert set(WORKFLOW_LANE_SCHEDULES) == publishable
+    assert not (set(WORKFLOW_LANE_SCHEDULES) & local_only)
+    for lane in local_only:
+        assert lane not in workflow
+    for lane, schedule in WORKFLOW_LANE_SCHEDULES.items():
+        assert schedule["cadence"] in {"daily", "weekly", "monthly"}
+        assert re.fullmatch(r"\S+ \S+ \S+ \S+ \S+", schedule["cron"])
+    crons = workflow_crons()
+    assert len(crons) == len(set(crons))
+    assert len(crons) > 2
+    scheduled = re.findall(r'^    - cron: "([^"]+)"$', workflow, flags=re.MULTILINE)
+    assert scheduled == crons
+    assert "strategy:  # edited" not in workflow
+    assert "max-parallel: 1" in workflow
+    assert "workflow_matrix(" in workflow
+    assert "fromJSON(needs.plan.outputs.matrix)" in workflow
+    assert "--confirm-publication" in workflow and "--data-repo ../data-repo" in workflow
     for lane in (
-        "bse_corporate_actions",
-        "trendlyne_profiles",
-        "trendlyne_ter",
-        "trendlyne_holdings",
-        "nse_equity_eod",
-        "bse_equity_eod",
-        "nse_sgb_quotes",
-        "investing_10y_page",
+        "sgb_cashflow_seed",
+        "equity_lifecycle_events",
+        "rbi_policy_notice",
+        "rbi_sgb_event",
+        "rbi_handbook_policy",
+        "rbi_handbook_reserve_ratio",
     ):
-        assert f"lane: {lane}" not in workflow
+        assert lane in WORKFLOW_LANE_SCHEDULES
+
+    manual = workflow_matrix("workflow_dispatch")
+    assert {row["lane"] for row in manual["include"]} == publishable
+    assert len(manual["include"]) == len(publishable)
+    for cron in crons:
+        selected = workflow_matrix("schedule", cron)
+        assert selected["include"] == [
+            {"lane": lane}
+            for lane, schedule in WORKFLOW_LANE_SCHEDULES.items()
+            if schedule["cron"] == cron
+        ]
+        assert selected["include"]
+    assert workflow_matrix("schedule", "1 1 1 1 1") == {"include": []}
+    assert workflow_matrix("push", "") == {"include": []}
 
 
 def test_cli_stages_local_only_trendlyne_without_publication(
@@ -3157,7 +3197,15 @@ def test_snapshot_identity_ignores_fetch_and_creation_timestamps() -> None:
 
 def test_public_candidate_rejects_ungranted_task_and_html() -> None:
     assert PUBLIC_HTML_EVIDENCE_LANES == frozenset(
-        {"groww_cash_flows", "nsdl_fpi", "rbi_reference_fx"}
+        {
+            "groww_cash_flows",
+            "nsdl_fpi",
+            "rbi_handbook_policy",
+            "rbi_handbook_reserve_ratio",
+            "rbi_policy_notice",
+            "rbi_reference_fx",
+            "rbi_sgb_event",
+        }
     )
     original = candidate()
     wrong_task = json.loads(encode(original.manifest))
@@ -4316,3 +4364,304 @@ def test_participant_oi_uses_ist_date_boundary_for_previous_session(
             registry=REGISTRY,
             open_response=lambda *_args: pytest.fail("rejected IST current date must not fetch"),
         )
+
+
+def _handbook_fixture_raw() -> bytes:
+    header = [
+        ["(Per cent)"],
+        [
+            "Effective Date",
+            "Bank Rate",
+            "Fix Range LAF Rates",
+            "Standing Deposit Facility Rate",
+            "Marginal Standing Facility Rate",
+            "Cash Reserve Ratio",
+            "Statutory Liquidity Ratio",
+        ],
+        ["Repo", "Reverse Repo"],
+        [str(index) for index in range(1, 9)],
+    ]
+
+    def table(rows):
+        return "<table>" + "".join(
+            "<tr>" + "".join(f"<td>{cell}</td>" for cell in row) + "</tr>"
+            for row in rows
+        ) + "</table>"
+
+    return (
+        table(
+            [
+                *header,
+                ["26-04-2008", "-", "-", "-", "-", "-", "7.75", "-"],
+                ["(Continued)"],
+            ]
+        )
+        + table(
+            [
+                *header,
+                ["05-12-2025", "5.50", "5.25", "-", "5.00", "5.50", "-", "-"],
+                ["Notes : 1. - : Indicates no change."],
+            ]
+        )
+    ).encode()
+
+
+def _policy_notice_fixture() -> bytes:
+    body = (
+        "The MPC voted unanimously to increase the policy repo rate under the"
+        " liquidity adjustment facility (LAF) by 25 bps to 6.25 per cent."
+        " Consequently, the standing deposit facility (SDF) rate stands"
+        " adjusted at 6.00 per cent and the marginal standing facility (MSF)"
+        " rate and the Bank Rate at 6.50 per cent. For Press Release:"
+        " 2025-2026/1234 the stance remains accommodative."
+    )
+    date_line = "Date : Mar 07, 2025"
+    notice = (
+        "<tr><td>( 411 kb )</td></tr>"
+        f'<tr><td class="tableheader"><b>{date_line}</b></td></tr>'
+        "<tr><td>Statement, March 7, 2025</td></tr>"
+        f'<tr class="tablecontent1"><td><p>{body}</p></td></tr>'
+        f"<tr><td><p>{body}</p></td></tr>"
+    )
+    return (
+        "<!DOCTYPE html><html><head><title>Press Releases</title></head><body>"
+        "<h1>Press Releases</h1><h2>2025</h2>"
+        f'<table class="otherbg"><tr><td>{date_line}</td></tr></table>'
+        f'<table class="tablebg">{notice}</table>'
+        "</body></html>"
+    ).encode()
+
+
+def test_policy_handbook_and_sgb_event_html_are_publicly_granted() -> None:
+    fetched = datetime(2026, 12, 4, 12, tzinfo=UTC)
+    policy = build_retained_candidate(
+        _handbook_fixture_raw(),
+        lane="rbi_handbook_policy",
+        window=DateRange(date(2008, 4, 1), date(2025, 12, 31)),
+        fetched_at=fetched,
+        collector_commit="b" * 40,
+        registry=REGISTRY,
+    )
+    assert (
+        public_candidate(policy, lane="rbi_handbook_policy", registry=REGISTRY).manifest[
+            "classification"
+        ]
+        == "public_eligible"
+    )
+    reserve = build_retained_candidate(
+        _handbook_fixture_raw(),
+        lane="rbi_handbook_reserve_ratio",
+        window=DateRange(date(2008, 4, 1), date(2025, 12, 31)),
+        fetched_at=fetched,
+        collector_commit="b" * 40,
+        registry=REGISTRY,
+    )
+    assert (
+        public_candidate(reserve, lane="rbi_handbook_reserve_ratio", registry=REGISTRY).manifest[
+            "classification"
+        ]
+        == "public_eligible"
+    )
+    notice = build_retained_candidate(
+        _policy_notice_fixture(),
+        lane="rbi_policy_notice",
+        window=None,
+        fetched_at=fetched,
+        collector_commit="b" * 40,
+        registry=REGISTRY,
+    )
+    assert (
+        public_candidate(notice, lane="rbi_policy_notice", registry=REGISTRY).manifest[
+            "classification"
+        ]
+        == "public_eligible"
+    )
+    event_raw = (
+        Path(__file__).parent / "fixtures" / "rbi-sgb-final-redemption-v1.html"
+    ).read_bytes()
+    event = build_retained_candidate(
+        event_raw,
+        lane="rbi_sgb_event",
+        window=None,
+        fetched_at=fetched,
+        collector_commit="b" * 40,
+        registry=REGISTRY,
+    )
+    public = public_candidate(event, lane="rbi_sgb_event", registry=REGISTRY)
+    assert public.manifest["classification"] == "public_eligible"
+    assert any(item["content_type"] == "text/html" for item in public.manifest["members"])
+
+
+def test_default_windows_cover_handbook_history_and_document_discovery() -> None:
+    today = date(2026, 12, 15)
+    assert default_source_window("rbi_handbook_policy", today) == DateRange(
+        date(2008, 4, 1), today
+    )
+    assert default_source_window("rbi_handbook_reserve_ratio", today) == DateRange(
+        date(2008, 4, 1), today
+    )
+    for lane in ("rbi_policy_notice", "rbi_sgb_event"):
+        assert default_source_window(lane, today) == DateRange(
+            date(2026, 11, 16), today
+        )
+
+
+def test_publication_skips_semantically_unchanged_snapshot_with_new_window(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(Path(__file__).resolve().parents[1])
+    checkout = init_data_checkout(tmp_path)
+    monkeypatch.setattr("market_data.source_publication._repository_is_trusted", lambda _: True)
+    raw = _handbook_fixture_raw()
+    first_private = build_retained_candidate(
+        raw,
+        lane="rbi_handbook_policy",
+        window=DateRange(date(2008, 4, 1), date(2025, 12, 31)),
+        fetched_at=datetime(2026, 12, 4, 12, tzinfo=UTC),
+        collector_commit="b" * 40,
+        registry=REGISTRY,
+    )
+    second_private = build_retained_candidate(
+        raw,
+        lane="rbi_handbook_policy",
+        window=DateRange(date(2008, 4, 1), date(2026, 12, 15)),
+        fetched_at=datetime(2026, 12, 5, 12, tzinfo=UTC),
+        collector_commit="c" * 40,
+        registry=REGISTRY,
+    )
+    first = public_candidate(first_private, lane="rbi_handbook_policy", registry=REGISTRY)
+    second = public_candidate(second_private, lane="rbi_handbook_policy", registry=REGISTRY)
+    assert first.manifest["snapshot_id"] != second.manifest["snapshot_id"]
+    first_path, first_commit, first_state = publish_snapshot(
+        first, repo=checkout, registry=REGISTRY
+    )
+    assert first_state == "published"
+    second_path, second_commit, second_state = publish_snapshot(
+        second, repo=checkout, registry=REGISTRY
+    )
+    assert second_state == "no_change"
+    assert second_commit == first_commit
+    assert second_path.name == first.manifest["snapshot_id"]
+    assert git(checkout, "rev-parse", "HEAD") == first_commit
+
+
+def test_rbi_sgb_event_document_discovery_uses_press_release_body_date(  # noqa: C901
+    tmp_path,
+) -> None:
+    from market_data.package_e_run import collect_rbi_sgb_events
+
+    fixtures = Path(__file__).parent / "fixtures"
+    index = (fixtures / "rbi-sgb-index-v1.html").read_bytes()
+    press_release = (fixtures / "rbi-sgb-final-redemption-v1.html").read_bytes()
+    requested_urls = []
+
+    class Response:
+        status = 200
+
+        def __init__(self, raw: bytes):
+            self.raw = raw
+            self.read = False
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+        def getheader(self, name: str):
+            return {"Content-Type": "text/html; charset=utf-8"}.get(name)
+
+        def read1(self, _size: int):
+            if self.read:
+                return b""
+            self.read = True
+            return self.raw
+
+        def close(self):
+            return None
+
+    def transport(url: str, _headers, _timeout):
+        requested_urls.append(url)
+        if "bs_swarnabharat" in url:
+            return Response(index)
+        if "prid=63964" in url:
+            return Response(press_release)
+        return Response(b"<html><body>unsupported release shape</body></html>")
+
+    candidates, missing = collect_rbi_sgb_events(
+        BlobStore(tmp_path / "cache"),
+        requested=DateRange(date(2026, 10, 27), date(2026, 11, 12)),
+        collector_commit="b" * 40,
+        registry=REGISTRY,
+        open_response=transport,
+    )
+    assert len(candidates) == 1
+    assert candidates[0].manifest["partitions"][0]["observed_range"] == {
+        "start": "2029-02-10",
+        "end": "2029-02-10",
+    }
+    assert missing == (date(2026, 10, 27),)
+    assert requested_urls == [
+        "https://www.rbi.org.in/scripts/bs_swarnabharat.aspx",
+        "https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=63872",
+        "https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=63964",
+    ]
+
+
+def test_cli_document_discovery_reports_missing_documents_and_no_changes(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path
+) -> None:
+    from market_data import cli
+
+    notice = build_retained_candidate(
+        _policy_notice_fixture(),
+        lane="rbi_policy_notice",
+        window=None,
+        fetched_at=datetime(2026, 12, 4, 12, tzinfo=UTC),
+        collector_commit="b" * 40,
+        registry=REGISTRY,
+    )
+    monkeypatch.setattr(cli, "collector_commit", lambda: "b" * 40)
+    monkeypatch.setattr(cli, "load_registry", lambda: REGISTRY)
+    monkeypatch.setattr(
+        cli,
+        "collect_source_documents",
+        lambda *_args, **_kwargs: ((notice,), (date(2026, 11, 4),)),
+    )
+    status = cli.source(
+        [
+            "--lane",
+            "rbi_policy_notice",
+            "--start",
+            "2026-11-01",
+            "--end",
+            "2026-11-30",
+        ]
+    )
+    assert status == 1
+    result = json.loads(capsys.readouterr().out)
+    assert result["mode"] == "discover"
+    assert result["state"] == "failed"
+    assert result["code"] == "SOURCE_DOCUMENTS_INCOMPLETE"
+    assert result["missing_dates"] == ["2026-11-04"]
+    assert result["collected"] == 1
+
+    monkeypatch.setattr(
+        cli,
+        "collect_source_documents",
+        lambda *_args, **_kwargs: ((), ()),
+    )
+    status = cli.source(
+        [
+            "--lane",
+            "rbi_sgb_event",
+            "--start",
+            "2026-11-01",
+            "--end",
+            "2026-11-30",
+        ]
+    )
+    assert status == 0
+    result = json.loads(capsys.readouterr().out)
+    assert (result["state"], result["code"]) == ("no_change", "NO_SOURCE_CHANGES")
+    assert result["documents"] == []

@@ -116,9 +116,9 @@ review; it never force-pushes or replaces the whole branch.
 Git commit IDs and file hashes identify snapshots, but the branch ref remains
 mutable and is not server-enforced immutable storage or a sole backup. Verify
 branch protection, off-server recovery and repository growth before enabling a
-new production source lane. The AM mirror is currently the only scheduled
-source writer. Other source workflows below are manual samples or tests, not
-production daily collectors.
+new production source lane. The AM mirror and the publishable-lane
+`market-data-current.yml` workflow are scheduled source writers; the other
+source workflows below remain manual samples or tests.
 
 ### Isolated publisher test
 
@@ -191,6 +191,17 @@ or publication of this evidence to other repositories. Preserve NSDL
 attribution. The permission is not a downstream data license or evidence of
 historical completeness.
 
+The operator also approved publication of the exact raw HTML source refs
+`rbi_press_release_notice_html` and `rbi_handbook_table_40_html` for provider
+`rbi` under `policy_rates`, and
+`rbi_sgb_redemption_press_release_html` under `sgb_events`. These grants are
+limited to the registered lanes, providers and raw-member role. The scheduled
+RBI policy-notice and SGB-event lanes discover dated documents from the
+official index pages when `--document-id` is omitted; explicit document
+requests still validate the page's own date. The handbook lanes default to
+the available 2008-04-01 onward history rather than a recent no-change window.
+No other HTML source inherits these grants.
+
 ### Local-only source lanes
 
 `bse_corporate_actions`, `trendlyne_profiles`, `trendlyne_ter`,
@@ -203,8 +214,9 @@ intermittently fail from GitHub, Trendlyne returns an AWS WAF CAPTCHA, and the
 Investing.com 10-year page returns HTTP 403 from GitHub even with the
 Chrome-profile transport, fixed browser navigation headers and a two-second
 request pause. Historical NSE data and the Investing.com rolling page remain
-available through local collection. Trendlyne public redistribution rights
-also remain unqualified. BSE actions remain forthcoming metadata only. The
+available through local collection. Trendlyne and BSE actions remain
+local-only by operator decision; no public publication is added for them. BSE
+actions remain forthcoming metadata only. The
 Trendlyne collector respects `trendlyne.com/robots.txt` (`Crawl-delay: 1`) and
 uses the documented Chrome-profile transport; a challenge is reported as
 `UPSTREAM_CHALLENGE` and is never solved or bypassed. The paced `fred_cpi`
@@ -217,3 +229,16 @@ for direct ingestion by the deployed local scheduler; `--confirm-publication`
 is rejected with `SOURCE_LANE_LOCAL_ONLY`. Direct Postgres ingestion is owned
 by the deployed local ArthikaMF ingestion path, not by this repository's
 public data branch.
+
+The scheduled `market-data-current.yml` workflow covers all **38 publishable
+lanes** with **22 source-informed UTC cron triggers** (31 daily, 2 weekly, 5
+monthly): a planning job selects only the lanes assigned to the triggering
+cron, and manual dispatch still runs every publishable lane sequentially.
+Per-lane schedules are code-owned in `src/market_data/source_schedule.py`; the
+times are initial source-window estimates (IST is UTC+05:30) and remain subject
+to schedule qualification. `sgb_cashflow_seed`, `equity_lifecycle_events`,
+`rbi_policy_notice` and `rbi_sgb_event` are included, and the eight local-only
+lanes remain excluded. Publication skips a new snapshot when retained raw
+evidence, normalized observations and coverage semantics are unchanged; an
+updated request window alone is not new data. Existing snapshots are never
+rewritten or deleted by the publisher.

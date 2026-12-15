@@ -29,6 +29,7 @@ from market_data.transport import (
 
 HANDBOOK_SOURCE = "rbi_handbook_table_40_html"
 HANDBOOK_MEMBER = "raw/rbi_handbook_table_40.html"
+HANDBOOK_HISTORY_START = date(2008, 4, 1)
 FX_SOURCE = "rbi_reference_rate_archive_html"
 FX_MEMBER = "raw/rbi_reference_rate_archive.html"
 
