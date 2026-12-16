@@ -634,6 +634,13 @@ def read_inr_chart(
     return UsdInrChart(tuple(rows), tuple(missing))
 
 
+def _symbol_alias_matches(requested: str, reported: str) -> bool:
+    """Yahoo publishes USD/INR chart metadata under either synonymous ticker."""
+    if reported == requested:
+        return True
+    return requested in {"INR=X", "USDINR=X"} and reported in {"INR=X", "USDINR=X"}
+
+
 def _series(raw: bytes, symbol: str) -> tuple[Document, ZoneInfo]:
     try:
         chart = strict_json(raw, parse_float=Decimal)["chart"]
@@ -643,7 +650,7 @@ def _series(raw: bytes, symbol: str) -> tuple[Document, ZoneInfo]:
         data = series[0]
         meta = data["meta"]
         if (
-            meta["symbol"] != symbol
+            not _symbol_alias_matches(symbol, meta["symbol"])
             or meta["currency"] != "INR"
             or meta["instrumentType"] != "CURRENCY"
             or meta["dataGranularity"] != "1d"

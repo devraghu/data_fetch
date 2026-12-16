@@ -1090,6 +1090,35 @@ def test_yfinance_fx_accepts_daily_rows_with_legacy_granularity_label() -> None:
         )
 
 
+def test_usd_inr_chart_accepts_synonymous_yahoo_symbol_metadata() -> None:
+    from market_data import package_e_yahoo_fx as fx
+
+    timestamp = int(datetime(2026, 12, 4, tzinfo=UTC).timestamp())
+    raw = encode(
+        {
+            "chart": {
+                "error": None,
+                "result": [
+                    {
+                        "meta": {
+                            "symbol": "USDINR=X",
+                            "currency": "INR",
+                            "instrumentType": "CURRENCY",
+                            "dataGranularity": "1d",
+                            "exchangeTimezoneName": "Europe/London",
+                        },
+                        "timestamp": [timestamp],
+                        "indicators": {"quote": [{"close": [92.75]}]},
+                    }
+                ],
+            }
+        }
+    )
+    chart = fx.read_usd_inr_chart(raw, start=BENCHMARK_DAY, end=BENCHMARK_DAY)
+    assert len(chart.rows) == 1
+    assert chart.rows[0]["values"]["rate"] == "92.75"
+
+
 def test_fx_default_collection_routes_to_yfinance(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
