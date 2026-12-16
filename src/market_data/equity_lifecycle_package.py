@@ -105,6 +105,8 @@ def _months(requested: DateRange) -> tuple[str, ...]:
 def _type(event: Mapping[str, object]) -> tuple[str, str]:
     kind = event.get("type", event.get("event_type", event.get("t")))
     subtype = event.get("subtype", event.get("st", ""))
+    if subtype is None:
+        subtype = ""
     if not isinstance(kind, str) or not isinstance(subtype, str):
         raise CollectorError("EQUITY_LIFECYCLE_EVENT_TYPE")
     return kind.casefold(), subtype.casefold()

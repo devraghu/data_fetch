@@ -1156,7 +1156,7 @@ RBI_SGB_EVENT_MAPPING_VERSION = "rbi_sgb_redemption_press_release_v1"
 RBI_SGB_EVENT_SOURCE_REF = "rbi_sgb_redemption_press_release_html"
 RBI_SGB_PR_BYTES_LIMIT = 512 * 1024
 
-_RBI_ENTRY_DATE = re.compile(r"([A-Z][a-z]{2}) ([0-9]{1,2}), ([0-9]{4}) (.+)")
+_RBI_ENTRY_DATE = re.compile(r"([A-Za-z]{3,9}) ([0-9]{1,2}), ([0-9]{4}) (.+)")
 _RBI_NOTIFICATION_URL = re.compile(r"NotificationUser\.aspx\?Id=([0-9]+)", re.IGNORECASE)
 _RBI_PRESS_URL = re.compile(r"BS_PressReleaseDisplay\.aspx\?prid=([0-9]+)", re.IGNORECASE)
 _RBI_PR_TITLE = re.compile(

@@ -4004,6 +4004,17 @@ def _equity_lifecycle_fixture() -> tuple[dict[str, bytes], dict[str, bytes]]:
     )
 
 
+def test_equity_lifecycle_treats_null_subtype_as_unspecified() -> None:
+    from market_data.equity_lifecycle_package import _type
+
+    assert _type({"type": "bonus", "subtype": None}) == ("bonus", "")
+    assert _type({"t": "listing", "st": None}) == ("listing", "")
+    with pytest.raises(ValueError, match="EQUITY_LIFECYCLE_EVENT_TYPE"):
+        _type({"type": None, "subtype": "bonus"})
+    with pytest.raises(ValueError, match="EQUITY_LIFECYCLE_EVENT_TYPE"):
+        _type({"type": "bonus", "subtype": 7})
+
+
 def test_equity_lifecycle_rebuilds_dated_transitions_and_rejects_tampering() -> None:
     month_payloads, company_payloads = _equity_lifecycle_fixture()
     timestamp = datetime(2026, 12, 4, tzinfo=UTC)
