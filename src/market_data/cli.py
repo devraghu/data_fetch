@@ -308,23 +308,18 @@ def source(argv: list[str]) -> int:  # noqa: C901 - explicit single/discovery re
                         public,
                         repo=args.data_repo,
                         registry=registry,
+                        lane=args.lane,
                     )
-                    stored_snapshot = (
-                        published_path.name
-                        if published_path.name.startswith("source-")
-                        else public.manifest["snapshot_id"]
-                    )
+                    stored_snapshot = published_path.name
+                    relative_path = published_path.resolve().relative_to(
+                        args.data_repo.resolve()
+                    ).as_posix()
                     document.update(
                         snapshot=stored_snapshot,
                         state=state,
                         stage="readback",
                         repository="devraghu/data_fetch",
-                        path=(
-                            f"datasets/{public.manifest['dataset_id']}/"
-                            f"{public.manifest['provider_id']}/"
-                            f"{public.manifest['acquisition_route']}/"
-                            f"{stored_snapshot}"
-                        ),
+                        path=relative_path,
                         commit=published_commit,
                     )
                 else:
@@ -410,12 +405,12 @@ def source(argv: list[str]) -> int:  # noqa: C901 - explicit single/discovery re
                 repo=args.data_repo,
                 registry=registry,
                 output=args.output_dir,
+                lane=args.lane,
             )
-            stored_snapshot = (
-                published_path.name
-                if published_path.name.startswith("source-")
-                else candidate.manifest["snapshot_id"]
-            )
+            stored_snapshot = published_path.name
+            relative_path = published_path.resolve().relative_to(
+                args.data_repo.resolve()
+            ).as_posix()
             return emit(
                 {
                     **result,
@@ -423,12 +418,7 @@ def source(argv: list[str]) -> int:  # noqa: C901 - explicit single/discovery re
                     "state": state,
                     "stage": "readback",
                     "repository": "devraghu/data_fetch",
-                    "path": (
-                        f"datasets/{candidate.manifest['dataset_id']}/"
-                        f"{candidate.manifest['provider_id']}/"
-                        f"{candidate.manifest['acquisition_route']}/"
-                        f"{stored_snapshot}"
-                    ),
+                    "path": relative_path,
                     "commit": published_commit,
                 },
                 0,

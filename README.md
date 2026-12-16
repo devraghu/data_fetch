@@ -100,26 +100,58 @@ without credentials or network. It does not invoke a source collector or
 publisher. Persistent artifact handling and multi-task retry/isolation are later
 gates, not this fixture CLI.
 
-### `data` branch runner storage
+### `data` branch runner storage (extracted-only)
 
 The public `data` branch is the authoritative destination for permitted
-source-runner snapshots. The legacy AM mirror remains under `arthikamf/am/`
-and its scheduled workflow retains all dated `archive/YYYY-MM-DD/` snapshots
-indefinitely for now (age pruning was removed on 2026-12-15); new snapshots use
-`datasets/<dataset>/<provider>/<route>/<snapshot-id>/` and include a JSON
-manifest with the payload. A complete snapshot is copied and committed
-atomically. `scripts/publish_data_branch.py` scopes each write to one
-source-owned path, rejects symlinks, hidden/executable members, files over
-90 MiB and snapshots over 256 MiB, uses ordinary fast-forward pushes, and
-rebases disjoint concurrent updates. Same-path conflicts fail for operator
-review; it never force-pushes or replaces the whole branch.
+source-runner extracted data. Raw HTML/PDF/CSV/JSON/XLSX/native provider pages
+are never committed to it. Both Stage 1 source lanes and the AM mirror write
+immutable compressed JSONL batches:
 
-Git commit IDs and file hashes identify snapshots, but the branch ref remains
-mutable and is not server-enforced immutable storage or a sole backup. Verify
-branch protection, off-server recovery and repository growth before enabling a
-new production source lane. The AM mirror and the publishable-lane
-`market-data-current.yml` workflow are scheduled source writers; the other
-source workflows below remain manual samples or tests.
+```text
+datasets/<dataset>/<provider>/<route>/<source_ref>/<lane>/<YYYY>/<MM>/<batch-id>/
+  manifest.json
+  observations.jsonl.gz
+
+arthikamf/am/extracted/<table>/<YYYY>/<MM>/<batch-id>/
+  manifest.json
+  rows.jsonl.gz
+```
+
+Stage 1 manifests use `format="extracted_jsonl_gz_v1"`; AM mirror manifests use
+`format="am_extracted_jsonl_gz_v1"`. Each manifest stores file sizes/SHA-256
+digests (compressed and uncompressed), row count, observation/request coverage,
+source reference, timestamps, mapping/parser versions, rights reference and raw
+evidence descriptors (paths, media types, byte sizes and SHA-256 digests). Raw
+bytes are retained only as temporary workflow inputs or local private evidence,
+never as data-branch files.
+
+Publication computes deltas against the existing batches for that lane/table
+and writes only new or semantically changed rows. Time-series rows are keyed by
+their logical observation identity and period; snapshot-frequency rows omit the
+capture date from the delta key so an unchanged daily snapshot is a no-op and a
+changed snapshot emits only changed entities. Changed rows increment
+`revision` and use `revision_status="corrected"`. Batches are chained with
+`parent_id`/`base_id`/`sequence` metadata. Replaying the same source state
+returns `no_change` without a commit. `scripts/publish_data_branch.py` still
+scopes each write to one source-owned path, rejects symlinks,
+hidden/executable members, files over 90 MiB and trees over 256 MiB, uses
+fast-forward pushes and rebases disjoint concurrent updates; same-path
+conflicts fail for operator review.
+
+The AM mirror writes extracted `nav`, `fund_performance`, `aum`, `benchmarks`
+and `amc` tables as daily deltas under `arthikamf/am/extracted/`. The mirror
+workflow no longer publishes `raw/`, `latest/` or `archive/` copies; raw files
+exist only in the temporary workspace during extraction. ArthikaMF's consumer
+reads the extracted layout.
+
+Git commit IDs and file hashes identify batches, but the branch ref remains
+mutable and is not server-enforced immutable storage or a sole backup. Old raw
+blobs deleted at the branch tip still remain in Git history; reclaiming clone
+size requires separate history-rewrite approval. Verify branch protection,
+off-server recovery and repository growth before enabling a new production
+source lane. The AM mirror and the publishable-lane `market-data-current.yml`
+workflow are scheduled source writers; the other source workflows below remain
+manual samples or tests.
 
 ### Isolated publisher test
 

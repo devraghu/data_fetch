@@ -42,44 +42,38 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install requests
+          python -m pip install .
 
-      - name: Mirror AM data
+      - name: Mirror raw AM data (temporary workspace only)
         env:
           AM_REPORT_DATE: ${{ github.event.inputs.report_date }}
         run: |
           if [ -n "$AM_REPORT_DATE" ]; then
-            python scripts/am_mirror.py --report-date "$AM_REPORT_DATE" --output publish/arthikamf/am/latest --raw-only
+            python scripts/am_mirror.py --report-date "$AM_REPORT_DATE" --output .am-raw/latest --raw-only
           else
-            python scripts/am_mirror.py --output publish/arthikamf/am/latest --raw-only
+            python scripts/am_mirror.py --output .am-raw/latest --raw-only
           fi
 
-      - name: Validate raw AM mirror
-        run: |
-          python scripts/am_validate.py --input publish/arthikamf/am/latest --raw-only
-
-      - name: Merge prior archive and retain all snapshots
+      - name: Merge prior extracted batches and append deltas
         run: |
           set -euo pipefail
-          mkdir -p publish/arthikamf/am/archive
-          if [ -d data-branch/arthikamf/am/archive ]; then
-            cp -R data-branch/arthikamf/am/archive/. publish/arthikamf/am/archive/
-          else
-            echo "DATA_BRANCH_AM_ARCHIVE_MISSING" >&2
-            exit 1
+          mkdir -p publish/arthikamf/am/extracted
+          if [ -d data-branch/arthikamf/am/extracted ]; then
+            cp -R data-branch/arthikamf/am/extracted/. publish/arthikamf/am/extracted/
           fi
-          if [ -d data-branch/arthikamf/am/discovery ]; then
-            mkdir -p publish/arthikamf/am/discovery
-            cp -R data-branch/arthikamf/am/discovery/. publish/arthikamf/am/discovery/
-          fi
-          SNAPSHOT_DATE="$(date -u +%F)"
-          rm -rf "publish/arthikamf/am/archive/$SNAPSHOT_DATE"
-          cp -R publish/arthikamf/am/latest "publish/arthikamf/am/archive/$SNAPSHOT_DATE"
+          python scripts/am_extract.py \
+            --input .am-raw/latest \
+            --output publish/arthikamf/am/extracted \
+            --snapshot-date "$(date -u +%F)"
 
-      - name: Publish latest data branch
+      - name: Validate extracted AM mirror
+        run: |
+          python scripts/am_validate.py --input publish/arthikamf/am/extracted
+
+      - name: Publish extracted data branch
         run: |
           python scripts/publish_data_branch.py \
             --repo data-branch \
             --source publish/arthikamf/am \
             --target arthikamf/am \
-            --message "Update ArthikaMF AM mirror $(date -u +%F-%H%M)"
+            --message "Update extracted ArthikaMF AM mirror $(date -u +%F-%H%M)"

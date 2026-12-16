@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import csv
+import gzip
 import io
 import json
 import subprocess
@@ -2761,18 +2762,25 @@ def test_workflow_schedule_is_lane_specific_and_excludes_local_only_lanes() -> N
     assert workflow_matrix("push", "") == {"include": []}
 
 
-def test_am_mirror_workflow_retains_all_archive_snapshots() -> None:
+def test_am_mirror_workflow_publishes_extracted_batches_only() -> None:
     root = Path(__file__).resolve().parents[1]
     workflow = (root / ".github/workflows/arthikamf-am-mirror.yml").read_text(
         encoding="utf-8"
     )
-    assert "retain all snapshots" in workflow
+    assert "scripts/am_extract.py" in workflow
+    assert "scripts/am_validate.py" in workflow
+    assert "--output .am-raw/latest --raw-only" in workflow
+    assert "publish/arthikamf/am/extracted" in workflow
+    assert (
+        "cp -R data-branch/arthikamf/am/extracted/. publish/arthikamf/am/extracted/"
+        in workflow
+    )
+    assert "publish_data_branch.py" in workflow
+    assert "--target arthikamf/am" in workflow
+    assert "latest/raw" not in workflow
+    assert "archive" not in workflow
     assert "CUTOFF_DATE" not in workflow
     assert "7 days ago" not in workflow
-    assert "prune retention" not in workflow
-    assert 'cp -R data-branch/arthikamf/am/archive/. publish/arthikamf/am/archive/' in workflow
-    assert 'cp -R publish/arthikamf/am/latest "publish/arthikamf/am/archive/$SNAPSHOT_DATE"' in workflow
-    assert "publish_data_branch.py" in workflow
 
 
 def test_cli_stages_local_only_trendlyne_without_publication(
@@ -3832,26 +3840,40 @@ def test_publish_is_immutable_reuses_timestamps_and_reads_back(
     first = public_candidate(candidate(timestamp_day=4), lane="amfi_nav", registry=REGISTRY)
     second = public_candidate(candidate(timestamp_day=5), lane="amfi_nav", registry=REGISTRY)
 
-    _, first_commit, first_state = publish_snapshot(first, repo=checkout, registry=REGISTRY)
-    snapshot_path = f"datasets/mf_nav/amfi/github/{first.manifest['snapshot_id']}"
+    first_path, first_commit, first_state = publish_snapshot(
+        first, repo=checkout, registry=REGISTRY, lane="amfi_nav"
+    )
+    snapshot_path = first_path.relative_to(checkout).as_posix()
     assert first_state == "published"
+    assert snapshot_path.startswith(
+        "datasets/mf_nav/amfi/github/amfi_navall/amfi_nav/2026/12/extracted-"
+    )
     assert git(checkout, "rev-parse", "HEAD") == first_commit
     stored_manifest = json.loads(git(checkout, "show", f"HEAD:{snapshot_path}/manifest.json"))
+    assert stored_manifest["format"] == "extracted_jsonl_gz_v1"
     assert stored_manifest["fetched_at"] == first.manifest["fetched_at"]
-    for name, content in first.members.items():
-        result = subprocess.run(
-            ["git", "-C", str(checkout), "show", f"HEAD:{snapshot_path}/{name}"],
-            check=True,
-            capture_output=True,
-        )
-        assert result.stdout == content
+    assert stored_manifest["provenance"]["raw_retained"] is False
+    committed = git(checkout, "ls-tree", "-r", "--name-only", "HEAD").splitlines()
+    assert sorted(committed) == sorted(
+        [
+            "README.txt",
+            f"{snapshot_path}/manifest.json",
+            f"{snapshot_path}/observations.jsonl.gz",
+        ]
+    )
+    payload = subprocess.run(
+        ["git", "-C", str(checkout), "show", f"HEAD:{snapshot_path}/observations.jsonl.gz"],
+        check=True,
+        capture_output=True,
+    ).stdout
+    assert gzip.decompress(payload).count(b"\n") == stored_manifest["row_count"]
 
-    _, second_commit, second_state = publish_snapshot(second, repo=checkout, registry=REGISTRY)
+    _, second_commit, second_state = publish_snapshot(
+        second, repo=checkout, registry=REGISTRY, lane="amfi_nav"
+    )
     assert second_state == "no_change"
     assert second_commit == first_commit
-    reused_manifest = json.loads(git(checkout, "show", f"HEAD:{snapshot_path}/manifest.json"))
-    assert reused_manifest["created_at"] == first.manifest["created_at"]
-    assert reused_manifest["fetched_at"] == first.manifest["fetched_at"]
+    assert git(checkout, "rev-parse", "HEAD") == first_commit
 
 
 def _rates_short_fixture() -> dict[int, bytes]:
@@ -4555,7 +4577,8 @@ def test_publication_skips_semantically_unchanged_snapshot_with_new_window(
     )
     assert second_state == "no_change"
     assert second_commit == first_commit
-    assert second_path.name == first.manifest["snapshot_id"]
+    assert second_path.name == first_path.name
+    assert second_path.name.startswith("extracted-")
     assert git(checkout, "rev-parse", "HEAD") == first_commit
 
 

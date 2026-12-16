@@ -10,6 +10,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
@@ -19,6 +20,7 @@ from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 from market_data import contracts_v1 as contract
+from market_data import extracted
 from market_data.artifacts import BlobStore
 from market_data.collector import CandidatePackage, DateRange, TaskKey
 from market_data.github_proof import REPOSITORY
@@ -850,21 +852,87 @@ def write_snapshot_directory(candidate: CandidatePackage, output: Path) -> Path:
     return output
 
 
-def _verify_remote_snapshot(
+def _resolve_lane_name(manifest: Mapping[str, Any]) -> str:
+    """Resolve a validated manifest back to its fixed source lane name."""
+    task = (
+        manifest.get("dataset_id"),
+        manifest.get("provider_id"),
+        manifest.get("acquisition_route"),
+    )
+    source_ref = manifest.get("source_ref")
+    candidates = [
+        name
+        for name, spec in SOURCE_LANES.items()
+        if (
+            spec.task.dataset_id,
+            spec.task.provider_id,
+            spec.task.acquisition_route,
+        )
+        == task
+        and source_ref in spec.source_refs
+    ]
+    if len(candidates) == 1:
+        return candidates[0]
+    names = set(candidates)
+    basis = str(manifest.get("basis"))
+    partitions = manifest.get("partitions")
+    part = partitions[0] if isinstance(partitions, list) and partitions else {}
+    scope = str(part.get("scope", "")) if isinstance(part, dict) else ""
+    partition_id = str(part.get("partition_id", "")) if isinstance(part, dict) else ""
+    match: str | None = None
+    if names <= {"nse_index_price", "nse_index_volatility"}:
+        match = {"price": "nse_index_price", "volatility": "nse_index_volatility"}.get(basis)
+    elif names <= {"nifty50_gross_tri", "nifty50_net_tri"}:
+        match = {"gross_tr": "nifty50_gross_tri", "net_tr": "nifty50_net_tri"}.get(basis)
+    elif names <= {"usd_inr", "eur_inr", "gbp_inr", "jpy_inr"}:
+        if source_ref == "yahoo_chart_usd_inr":
+            match = "usd_inr"
+        else:
+            for name in candidates:
+                if scope.startswith(f"{name}_") or scope == name:
+                    match = name
+                    break
+    elif names <= {
+        "gold_futures_proxy",
+        "gold_purity_proxy",
+        "silver_futures_proxy",
+        "silver_purity_proxy",
+    }:
+        metal = (
+            "gold"
+            if "gold" in partition_id or "gold" in scope
+            else ("silver" if "silver" in partition_id or "silver" in scope else None)
+        )
+        suffix = {"futures_fx": "futures_proxy", "purity_derived": "purity_proxy"}.get(basis)
+        if metal and suffix:
+            match = f"{metal}_{suffix}"
+    elif names <= {"rbi_handbook_policy", "rbi_handbook_reserve_ratio"}:
+        match = {
+            "policy": "rbi_handbook_policy",
+            "reserve_ratio": "rbi_handbook_reserve_ratio",
+        }.get(basis)
+    if match in names:
+        return match
+    raise SourcePublicationError("SOURCE_LANE_AMBIGUOUS")
+
+
+def _verify_remote_extracted(
     repo: Path,
     *,
     target: str,
-    manifest: contract.Document,
-    members: dict[str, bytes],
+    built: extracted.BuiltExtractedBatch,
 ) -> str:
     _git(repo, "fetch", "origin", "refs/heads/data")
     commit = _git(repo, "rev-parse", "FETCH_HEAD")
     if not re.fullmatch(r"[0-9a-f]{40}", commit):
         raise SourcePublicationError("DATA_BRANCH_READBACK_FAILED")
-    for name, content in {
-        "manifest.json": encode(manifest) + b"\n",
-        **members,
-    }.items():
+    if built.manifest is None or built.compressed is None:
+        raise SourcePublicationError("DATA_BRANCH_READBACK_FAILED")
+    expected = {
+        extracted.MANIFEST_FILE: encode(built.manifest) + b"\n",
+        extracted.OBSERVATIONS_FILE: built.compressed,
+    }
+    for name, content in expected.items():
         path = f"{target}/{name}"
         readback = subprocess.run(
             ["git", "-C", str(repo), "show", f"FETCH_HEAD:{path}"],
@@ -882,21 +950,37 @@ def publish_snapshot(
     repo: Path,
     registry: contract.Document,
     output: Path | None = None,
+    lane: str | None = None,
 ) -> tuple[Path, str, str]:
-    """Publish through the append-only writer and verify the fetched branch tree."""
+    """Publish one immutable extracted delta batch and verify the fetched branch tree.
+
+    Raw candidate bytes are validated before this call but are never written to
+    the data branch. Only ``manifest.json`` and ``observations.jsonl.gz`` are
+    committed under ``datasets/<task>/<source_ref>/<lane>/YYYY/MM/<batch>/``.
+    """
     repo = validate_data_checkout(repo)
-    target = _snapshot_path(candidate.manifest)
+    lane_name = lane or _resolve_lane_name(candidate.manifest)
+    if lane_name not in SOURCE_LANES:
+        raise SourcePublicationError("SOURCE_LANE_NOT_ALLOWED")
+    spec = SOURCE_LANES[lane_name]
+    if spec.local_only:
+        raise SourcePublicationError("SOURCE_LANE_LOCAL_ONLY")
+    built = extracted.build_extracted_batch(
+        candidate,
+        repo=repo,
+        lane=lane_name,
+        registry=registry,
+    )
+    if built.state == "no_change":
+        commit = _git(repo, "rev-parse", "HEAD")
+        if built.existing_path is not None:
+            return built.existing_path, commit, "no_change"
+        raise SourcePublicationError("SOURCE_NO_CHANGE_WITHOUT_BATCH")
+    assert built.manifest is not None
+    target = extracted.batch_target_path(built.manifest, lane=lane_name)
     target_path = _target_directory(repo, target)
     if target_path.exists():
-        candidate = _reuse_existing_manifest(
-            candidate, repo=repo, target=target, registry=registry
-        )
-    else:
-        unchanged = _find_unchanged_snapshot(
-            candidate, repo=repo, target=target, registry=registry
-        )
-        if unchanged is not None:
-            return unchanged, _git(repo, "rev-parse", "HEAD"), "no_change"
+        raise SourcePublicationError("EXTRACTED_BATCH_PATH_COLLISION")
 
     if output is not None:
         output = output.expanduser().absolute()
@@ -904,19 +988,20 @@ def publish_snapshot(
             output.resolve(strict=False)
         ):
             raise SourcePublicationError("OUTPUT_OVERLAPS_DATA_CHECKOUT")
-        snapshot_dir = write_snapshot_directory(candidate, output)
+        snapshot_dir = extracted.write_extracted_batch_directory(built, output)
         cleanup = False
     else:
-        temporary = tempfile.TemporaryDirectory(prefix="market-data-source-")
-        snapshot_dir = Path(temporary.name) / "snapshot"
+        temporary = tempfile.TemporaryDirectory(prefix="market-data-extracted-")
+        snapshot_dir = Path(temporary.name) / "batch"
         cleanup = True
-        write_snapshot_directory(candidate, snapshot_dir)
+        extracted.write_extracted_batch_directory(built, snapshot_dir)
 
     script = _collector_root() / "scripts" / "publish_data_branch.py"
     if not script.is_file():
         raise SourcePublicationError("DATA_BRANCH_WRITER_UNAVAILABLE")
     message = (
-        f"Publish {candidate.manifest['dataset_id']} " f"{candidate.manifest['snapshot_id'][:20]}"
+        f"Publish extracted {built.manifest['dataset_id']} "
+        f"{built.manifest['batch_id'][:40]}"
     )
     result = subprocess.run(
         [
@@ -942,11 +1027,6 @@ def publish_snapshot(
         raise SourcePublicationError("DATA_BRANCH_PUBLISH_FAILED")
     if cleanup:
         temporary.cleanup()
-    commit = _verify_remote_snapshot(
-        repo,
-        target=target,
-        manifest=candidate.manifest,
-        members=candidate.members,
-    )
+    commit = _verify_remote_extracted(repo, target=target, built=built)
     state = "no_change" if "DATA_BRANCH_NO_CHANGE" in result.stdout else "published"
-    return snapshot_dir, commit, state
+    return repo.joinpath(*target.split("/")), commit, state
