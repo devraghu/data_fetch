@@ -52,7 +52,7 @@ def _raw_snapshot(root: Path, *, nav_value: str = "10.5") -> Path:
         encoding="utf-8",
     )
     (raw / "amc_members.html").write_text(
-        "<html><body><div class=\"MuiCard-root\">"
+        '<html><body><div class="MuiCard-root">'
         '<img alt="Axis Mutual Fund" src="/logo.png" /><p>Axis Mutual Fund</p>'
         "</div></body></html>",
         encoding="utf-8",
@@ -81,9 +81,7 @@ def _raw_snapshot(root: Path, *, nav_value: str = "10.5") -> Path:
 def test_extracted_am_snapshot_writes_only_gzip_deltas(tmp_path: Path) -> None:
     raw = _raw_snapshot(tmp_path / "raw-snapshot")
     out = tmp_path / "extracted"
-    first = am_extracted.append_extracted_snapshot(
-        raw, out, snapshot_date=date(2026, 12, 15)
-    )
+    first = am_extracted.append_extracted_snapshot(raw, out, snapshot_date=date(2026, 12, 15))
     assert all(item["state"] == "published" for item in first.values())
     counts = am_extracted.validate_extracted_root(out)
     assert counts["nav"] == 1
@@ -94,8 +92,7 @@ def test_extracted_am_snapshot_writes_only_gzip_deltas(tmp_path: Path) -> None:
     files = sorted(path.relative_to(out).as_posix() for path in out.rglob("*") if path.is_file())
     assert all(name.endswith(("manifest.json", "rows.jsonl.gz")) for name in files)
     assert not any(
-        name.endswith((".html", ".txt", ".csv", ".xlsx", ".json"))
-        and "manifest" not in name
+        name.endswith((".html", ".txt", ".csv", ".xlsx", ".json")) and "manifest" not in name
         for name in files
     )
     nav_manifest_path = next((out / "nav").rglob("manifest.json"))
@@ -109,9 +106,7 @@ def test_extracted_am_snapshot_writes_only_gzip_deltas(tmp_path: Path) -> None:
 
     # Same snapshot next day: all tables unchanged -> no new batch/files.
     before = files
-    second = am_extracted.append_extracted_snapshot(
-        raw, out, snapshot_date=date(2026, 12, 16)
-    )
+    second = am_extracted.append_extracted_snapshot(raw, out, snapshot_date=date(2026, 12, 16))
     assert all(item["state"] == "no_change" for item in second.values())
     after = sorted(path.relative_to(out).as_posix() for path in out.rglob("*") if path.is_file())
     assert after == before
@@ -124,9 +119,7 @@ def test_extracted_am_snapshot_writes_only_gzip_deltas(tmp_path: Path) -> None:
         + "1002;;;New Fund;Direct Plan;Growth;20.0;14-Dec-2026\n",
         encoding="utf-8",
     )
-    third = am_extracted.append_extracted_snapshot(
-        raw2, out, snapshot_date=date(2026, 12, 16)
-    )
+    third = am_extracted.append_extracted_snapshot(raw2, out, snapshot_date=date(2026, 12, 16))
     assert third["nav"]["state"] == "published"
     assert third["nav"]["rows"] == 2
     assert third["fund_performance"]["state"] == "no_change"
@@ -135,16 +128,14 @@ def test_extracted_am_snapshot_writes_only_gzip_deltas(tmp_path: Path) -> None:
     tables = am_extracted.load_am_extracted_root(out)
     nav_rows = tables["nav"]
     assert len(nav_rows) == 3
-    assert {row["scheme_code"] for row in nav_rows} == {"1001", "1001", "1002"}
+    assert {row["scheme_code"] for row in nav_rows} == {"1001", "1002"}
 
 
 def test_extracted_am_validation_rejects_tampered_batch(tmp_path: Path) -> None:
     raw = _raw_snapshot(tmp_path / "raw-snapshot")
     out = tmp_path / "extracted"
     am_extracted.append_extracted_snapshot(raw, out, snapshot_date=date(2026, 12, 15))
-    manifest_path = next(
-        (out / "fund_performance").rglob("manifest.json")
-    )
+    manifest_path = next((out / "fund_performance").rglob("manifest.json"))
     payload = manifest_path.parent / "rows.jsonl.gz"
     payload.write_bytes(payload.read_bytes() + b"tamper")
     with pytest.raises(am_extracted.AmExtractedError, match="AM_BATCH_INVALID"):

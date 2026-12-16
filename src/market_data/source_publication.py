@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit
 
 from zoneinfo import ZoneInfo
@@ -852,7 +853,7 @@ def write_snapshot_directory(candidate: CandidatePackage, output: Path) -> Path:
     return output
 
 
-def _resolve_lane_name(manifest: Mapping[str, Any]) -> str:
+def _resolve_lane_name(manifest: Mapping[str, Any]) -> str:  # noqa: C901
     """Resolve a validated manifest back to its fixed source lane name."""
     task = (
         manifest.get("dataset_id"),
@@ -944,7 +945,7 @@ def _verify_remote_extracted(
     return commit
 
 
-def publish_snapshot(
+def publish_snapshot(  # noqa: C901
     candidate: CandidatePackage,
     *,
     repo: Path,

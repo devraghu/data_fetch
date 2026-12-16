@@ -39,9 +39,7 @@ def main() -> int:
     )
     args = parser.parse_args()
     try:
-        snapshot_date = (
-            date.fromisoformat(args.snapshot_date) if args.snapshot_date else None
-        )
+        snapshot_date = date.fromisoformat(args.snapshot_date) if args.snapshot_date else None
         results = append_extracted_snapshot(
             Path(args.input),
             Path(args.output),

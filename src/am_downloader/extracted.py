@@ -14,11 +14,11 @@ import io
 import json
 import math
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Mapping
 from datetime import UTC, date, datetime
 from hashlib import sha256
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 AM_FORMAT = "am_extracted_jsonl_gz_v1"
 AM_MANIFEST = "manifest.json"
@@ -152,17 +152,11 @@ def extract_nav_rows(text: str) -> list[dict[str, Any]]:  # noqa: C901 - dynamic
         if len(fields) < width:
             fields.extend([""] * (width - len(fields)))
         record = dict(zip(header, fields))
-        scheme_code = _text(
-            record.get("Scheme Code") or record.get("SchemeCode") or fields[0]
-        )
+        scheme_code = _text(record.get("Scheme Code") or record.get("SchemeCode") or fields[0])
         if not scheme_code or not scheme_code.isdigit():
             continue
-        scheme_name = _text(
-            record.get("Scheme Name") or record.get("SchemeName") or fields[3]
-        )
-        nav_date = _iso_nav_date(
-            record.get("Date") or record.get("NAV Date") or fields[-1]
-        )
+        scheme_name = _text(record.get("Scheme Name") or record.get("SchemeName") or fields[3])
+        nav_date = _iso_nav_date(record.get("Date") or record.get("NAV Date") or fields[-1])
         nav = _text(record.get("Net Asset Value") or record.get("NAV"))
         if not nav_date and len(fields) >= 2:
             nav = nav or _text(fields[-2])
@@ -172,9 +166,7 @@ def extract_nav_rows(text: str) -> list[dict[str, Any]]:  # noqa: C901 - dynamic
             or fields[1]
         )
         isin_reinvest = _text(
-            record.get("ISIN Div Reinvestment")
-            or record.get("ISIN Div Reinvest")
-            or fields[2]
+            record.get("ISIN Div Reinvestment") or record.get("ISIN Div Reinvest") or fields[2]
         )
         plan = _text(record.get("Plan") or (fields[4] if width >= 8 else None))
         option = _text(record.get("Option") or (fields[5] if width >= 8 else None))
@@ -202,7 +194,9 @@ def extract_nav_rows(text: str) -> list[dict[str, Any]]:  # noqa: C901 - dynamic
 
 def _row_key(table: str, row: Mapping[str, Any]) -> tuple[str, ...]:
     if table == "fund_performance":
-        scheme_key = _text(row.get("scheme_code")) or _text(row.get("scheme_code") or row.get("schemeName"))
+        scheme_key = _text(row.get("scheme_code")) or _text(
+            row.get("scheme_code") or row.get("schemeName")
+        )
         if not scheme_key:
             scheme_key = _text(row.get("scheme_name")) or ""
         return (
@@ -246,7 +240,7 @@ def _next_flight_payloads(html: str) -> list[str]:
     return payloads
 
 
-def _find_json_arrays(text: str, marker: str) -> list[list[Any]]:
+def _find_json_arrays(text: str, marker: str) -> list[list[Any]]:  # noqa: C901
     output: list[list[Any]] = []
     search_from = 0
     while True:
@@ -286,7 +280,7 @@ def _find_json_arrays(text: str, marker: str) -> list[list[Any]]:
                     break
 
 
-def extract_amc_rows(html: str) -> list[dict[str, Any]]:
+def extract_amc_rows(html: str) -> list[dict[str, Any]]:  # noqa: C901
     rows: list[dict[str, Any]] = []
     seen: set[str] = set()
     for payload in _next_flight_payloads(html):
@@ -354,10 +348,16 @@ def extract_amc_rows(html: str) -> list[dict[str, Any]]:
             pass
     if not rows:
         raise AmExtractedError("AM_AMC_EXTRACTION_EMPTY")
-    return sorted(rows, key=lambda item: (str(item.get("mf_id") or ""), str(item.get("amc_name") or "")))
+    return sorted(
+        rows,
+        key=lambda item: (
+            str(item.get("mf_id") or ""),
+            str(item.get("amc_name") or ""),
+        ),
+    )
 
 
-def extract_aum_rows(raw_dir: Path) -> list[dict[str, Any]]:
+def extract_aum_rows(raw_dir: Path) -> list[dict[str, Any]]:  # noqa: C901
     """Extract scheme AUM tables when present plus AUM-page fund-house metadata."""
     rows: list[dict[str, Any]] = []
     aum_path = raw_dir / "aum_average_aum.html"
@@ -366,8 +366,9 @@ def extract_aum_rows(raw_dir: Path) -> list[dict[str, Any]]:
     html = aum_path.read_text(encoding="utf-8", errors="replace")
     # Structured tables (if AMFI switches back to server rendered tables).
     try:
-        import pandas as pd
         from io import StringIO
+
+        import pandas as pd
 
         tables = pd.read_html(StringIO(html))
     except Exception:
@@ -375,10 +376,12 @@ def extract_aum_rows(raw_dir: Path) -> list[dict[str, Any]]:
     for table in tables:
         if table.empty:
             continue
-        cols = {str(col): re.sub(r"[^a-z0-9 ]+", " ", str(col).lower()).strip() for col in table.columns}
+        cols = {
+            str(col): re.sub(r"[^a-z0-9 ]+", " ", str(col).lower()).strip() for col in table.columns
+        }
 
-        def find_col(*needles: str) -> Any:
-            for col, normalized in cols.items():
+        def find_col(*needles: str, _cols: dict[str, str] = cols) -> Any:
+            for col, normalized in _cols.items():
                 if all(needle in normalized for needle in needles):
                     return col
             return None
@@ -432,7 +435,7 @@ def extract_aum_rows(raw_dir: Path) -> list[dict[str, Any]]:
     return rows
 
 
-def _benchmark_rows_from_frame(
+def _benchmark_rows_from_frame(  # noqa: C901
     frame: Any,
     *,
     source: str,
@@ -441,7 +444,9 @@ def _benchmark_rows_from_frame(
     rows: list[dict[str, Any]] = []
     if frame is None or getattr(frame, "empty", True):
         return rows
-    columns = {str(col): re.sub(r"[^a-z0-9 ]+", " ", str(col).lower()).strip() for col in frame.columns}
+    columns = {
+        str(col): re.sub(r"[^a-z0-9 ]+", " ", str(col).lower()).strip() for col in frame.columns
+    }
 
     def find_col(*needles: str) -> Any:
         for col, normalized in columns.items():
@@ -486,7 +491,9 @@ def _benchmark_rows_from_frame(
     return rows
 
 
-def _benchmark_rows_from_html(html: str, *, source: str) -> list[dict[str, Any]]:
+def _benchmark_rows_from_html(  # noqa: C901
+    html: str, *, source: str
+) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     try:
         from bs4 import BeautifulSoup, Tag
@@ -503,7 +510,8 @@ def _benchmark_rows_from_html(html: str, *, source: str) -> list[dict[str, Any]]
             continue
         normalized = [re.sub(r"[^a-z0-9 ]+", " ", label.lower()).strip() for label in labels]
         if not any("fund category" in item for item in normalized) and not (
-            "category" in normalized and any("benchmark" in item or "index" in item for item in normalized)
+            "category" in normalized
+            and any("benchmark" in item or "index" in item for item in normalized)
         ):
             continue
         parent = header.parent
@@ -570,9 +578,7 @@ def extract_benchmark_rows(raw_dir: Path) -> list[dict[str, Any]]:
             sheets = pd.read_excel(xlsx_path, sheet_name=None)
             for sheet_name, frame in sheets.items():
                 rows.extend(
-                    _benchmark_rows_from_frame(
-                        frame, source=f"benchmark_tier1.xlsx:{sheet_name}"
-                    )
+                    _benchmark_rows_from_frame(frame, source=f"benchmark_tier1.xlsx:{sheet_name}")
                 )
         except Exception:
             pass
@@ -603,7 +609,11 @@ def extract_fund_performance_rows(raw_dir: Path) -> list[dict[str, Any]]:
             continue
         if isinstance(payload, dict):
             items = payload.get("data")
-            entries = [item for item in items if isinstance(item, dict)] if isinstance(items, list) else []
+            entries = (
+                [item for item in items if isinstance(item, dict)]
+                if isinstance(items, list)
+                else []
+            )
         elif isinstance(payload, list):
             entries = [item for item in payload if isinstance(item, dict)]
         else:
@@ -614,7 +624,15 @@ def extract_fund_performance_rows(raw_dir: Path) -> list[dict[str, Any]]:
                 continue
             row["source_file"] = path.name
             row["report_date"] = report_date
-            row["scheme_key"] = _text(row.get("schemeCode") or row.get("scheme_code") or row.get("schemeName") or row.get("scheme_name")) or ""
+            row["scheme_key"] = (
+                _text(
+                    row.get("schemeCode")
+                    or row.get("scheme_code")
+                    or row.get("schemeName")
+                    or row.get("scheme_name")
+                )
+                or ""
+            )
             rows.append(row)
     if not rows:
         raise AmExtractedError("AM_FUND_PERFORMANCE_EXTRACTION_EMPTY")
@@ -649,7 +667,12 @@ def extract_snapshot_rows(raw_dir: Path) -> dict[str, list[dict[str, Any]]]:
     for table, function in (
         ("aum", extract_aum_rows),
         ("benchmarks", extract_benchmark_rows),
-        ("amc", lambda path: extract_amc_rows((path / "amc_members.html").read_text(encoding="utf-8", errors="replace"))),
+        (
+            "amc",
+            lambda path: extract_amc_rows(
+                (path / "amc_members.html").read_text(encoding="utf-8", errors="replace")
+            ),
+        ),
     ):
         try:
             rows[table] = function(raw)
@@ -675,7 +698,9 @@ def _validate_rows(lines: list[bytes], table: str, expected_count: int) -> list[
     return rows
 
 
-def validate_am_batch(manifest: Any, rows_bytes: bytes) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+def validate_am_batch(  # noqa: C901
+    manifest: Any, rows_bytes: bytes
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     if not isinstance(manifest, dict):
         raise AmExtractedError("AM_MANIFEST_INVALID")
     if (
@@ -759,7 +784,7 @@ def load_am_extracted_root(root: Path) -> dict[str, list[dict[str, Any]]]:
     return tables
 
 
-def append_extracted_snapshot(
+def append_extracted_snapshot(  # noqa: C901
     raw_dir: Path,
     output_root: Path,
     *,
@@ -826,7 +851,13 @@ def append_extracted_snapshot(
         if not delta:
             results[table] = {"state": "no_change", "rows": 0, "retrieved": len(candidates)}
             continue
-        delta.sort(key=lambda item: (str(item.get("scheme_code") or ""), str(item.get("mf_id") or ""), _encode(item)))
+        delta.sort(
+            key=lambda item: (
+                str(item.get("scheme_code") or ""),
+                str(item.get("mf_id") or ""),
+                _encode(item),
+            )
+        )
         lines = [_encode(row) for row in delta]
         uncompressed = b"\n".join(lines) + b"\n"
         compressed = _gzip_bytes(uncompressed)
@@ -875,7 +906,9 @@ def append_extracted_snapshot(
             "row_count": len(delta),
             "retrieved_count": len(candidates),
         }
-        identity = _sha(_encode({**batch_body, "snapshot_date": snapshot_text, "sequence": sequence}))
+        identity = _sha(
+            _encode({**batch_body, "snapshot_date": snapshot_text, "sequence": sequence})
+        )
         batch_id = f"am-{table.replace('_', '-')}-{identity[:24]}"
         manifest = {**batch_body, "batch_id": batch_id, "base_id": base_id or batch_id}
         validate_am_batch(manifest, compressed)

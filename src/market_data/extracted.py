@@ -27,7 +27,6 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Iterable, Mapping, Sequence
 
 from market_data import contracts_v1 as contract
-from market_data.artifacts import Blob
 from market_data.collector import CandidatePackage, load_registry
 from market_data.packages import encode
 
@@ -199,7 +198,9 @@ def _source_urls(manifest: Mapping[str, Any]) -> list[str]:
     return sorted(found)
 
 
-def _candidate_rows(candidate: CandidatePackage, registry: Mapping[str, Any]) -> list[dict[str, Any]]:
+def _candidate_rows(  # noqa: C901
+    candidate: CandidatePackage, registry: Mapping[str, Any]
+) -> list[dict[str, Any]]:
     manifest = candidate.manifest
     normalized_member = next(
         (item for item in manifest.get("members", []) if item.get("role") == "normalized"),
@@ -283,7 +284,7 @@ def batch_target_path(
     )
 
 
-def validate_manifest(
+def validate_manifest(  # noqa: C901
     manifest: Any,
     registry: Mapping[str, Any],
     *,
@@ -456,10 +457,14 @@ def validate_manifest(
     expected_end = _valid_day(expected_range.get("end"))
     observed_start = _valid_day(observed_range.get("start"))
     observed_end = _valid_day(observed_range.get("end"))
-    _require(expected_start <= expected_end and observed_start <= observed_end, "EXTRACTED_PARTITIONS_INVALID")
+    _require(
+        expected_start <= expected_end and observed_start <= observed_end,
+        "EXTRACTED_PARTITIONS_INVALID",
+    )
     _require(part.get("observed_count") == data["row_count"], "EXTRACTED_PARTITIONS_INVALID")
     _require(
-        part.get("state") in {"partial", "complete", "missing", "stale", "unavailable", "not_due", "closed"}
+        part.get("state")
+        in {"partial", "complete", "missing", "stale", "unavailable", "not_due", "closed"}
         and part.get("universe") in {"unknown", "verified_complete"}
         and part.get("accepted_through") is None
         and part.get("universe_evidence") is None
@@ -507,7 +512,7 @@ def _decompress_bounded(compressed: bytes, expected_size: int) -> bytes:
     return raw
 
 
-def validate_batch(
+def validate_batch(  # noqa: C901
     manifest: dict[str, Any],
     compressed: bytes,
     registry: Mapping[str, Any],
@@ -557,7 +562,14 @@ def validate_batch(
             raise ExtractedError("EXTRACTED_ROW_INVALID") from None
         if any(
             row[key] != manifest[key]
-            for key in ("dataset_id", "provider_id", "acquisition_route", "frequency", "unit", "basis")
+            for key in (
+                "dataset_id",
+                "provider_id",
+                "acquisition_route",
+                "frequency",
+                "unit",
+                "basis",
+            )
         ):
             raise ExtractedError("EXTRACTED_ROW_MANIFEST_MISMATCH")
         if row.get("evidence") not in raw_hashes:
@@ -663,7 +675,11 @@ def _batch_directories(lane_dir: Path) -> list[Path]:
         if year.is_symlink() or not year.is_dir() or not re.fullmatch(r"[0-9]{4}", year.name):
             raise ExtractedError("EXTRACTED_LAYOUT_INVALID")
         for month in sorted(year.iterdir(), key=lambda item: item.name):
-            if month.is_symlink() or not month.is_dir() or not re.fullmatch(r"0[1-9]|1[0-2]", month.name):
+            if (
+                month.is_symlink()
+                or not month.is_dir()
+                or not re.fullmatch(r"0[1-9]|1[0-2]", month.name)
+            ):
                 raise ExtractedError("EXTRACTED_LAYOUT_INVALID")
             for batch in sorted(month.iterdir(), key=lambda item: item.name):
                 if batch.is_symlink() or not batch.is_dir():
@@ -759,7 +775,7 @@ def _derive_partition(
     }
 
 
-def build_extracted_batch(
+def build_extracted_batch(  # noqa: C901
     candidate: CandidatePackage,
     *,
     repo: Path,

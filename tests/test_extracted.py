@@ -1,18 +1,15 @@
 from __future__ import annotations
 
-import gzip
 import json
 import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
 
+import market_data.source_publication as source_publication
 import pytest
 from market_data import extracted
-from market_data.artifacts import BlobStore
 from market_data.collector import DateRange, load_registry
-from market_data.package_e_run import build_retained_candidate
 from market_data.source_publication import public_candidate, publish_snapshot
-import market_data.source_publication as source_publication
 
 REGISTRY = load_registry()
 RAW_NAV = (
@@ -65,9 +62,9 @@ def _init_checkout(tmp_path: Path) -> Path:
 
 def _private_nav_candidate(raw: bytes, fetched_at: datetime):
     from datetime import date
-    from zoneinfo import ZoneInfo
 
     from market_data.amfi_nav_package import build_amfi_nav_baseline
+    from zoneinfo import ZoneInfo
 
     day = fetched_at.astimezone(ZoneInfo("Asia/Kolkata")).date()
     return build_amfi_nav_baseline(
@@ -89,7 +86,6 @@ def _nav_candidate(raw: bytes, fetched_at: datetime):
 def _scheme_candidate(raw: bytes, fetched_at: datetime):
     from market_data.amfi_metadata_package import (
         build_amfi_scheme_master_candidate,
-        collect_amfi_scheme_master,
     )
     from market_data.collector import TaskKey  # noqa: F401
 
@@ -123,8 +119,10 @@ def test_extracted_publication_writes_only_gzip_batch_under_year_month(
         first, repo=repo, registry=REGISTRY, lane="amfi_nav"
     )
     assert state == "published"
-    assert batch_path.relative_to(repo).as_posix().startswith(
-        "datasets/mf_nav/amfi/github/amfi_navall/amfi_nav/2026/12/extracted-"
+    assert (
+        batch_path.relative_to(repo)
+        .as_posix()
+        .startswith("datasets/mf_nav/amfi/github/amfi_navall/amfi_nav/2026/12/extracted-")
     )
     files = _all_files(repo)
     assert sorted(files) == sorted(
@@ -136,13 +134,10 @@ def test_extracted_publication_writes_only_gzip_batch_under_year_month(
     )
     committed = [name for name in files if name != "README.txt"]
     assert not any(
-        name.endswith((".txt", ".html", ".pdf", ".csv", ".json"))
-        and "manifest" not in name
+        name.endswith((".txt", ".html", ".pdf", ".csv", ".json")) and "manifest" not in name
         for name in committed
     )
-    assert all(
-        name.endswith(("manifest.json", "observations.jsonl.gz")) for name in committed
-    )
+    assert all(name.endswith(("manifest.json", "observations.jsonl.gz")) for name in committed)
     stored = extracted.read_batch_directory(batch_path, REGISTRY)
     assert stored.manifest["kind"] == "baseline"
     assert stored.manifest["sequence"] == 0
@@ -169,17 +164,16 @@ def test_extracted_delta_stores_only_new_and_changed_rows(
     monkeypatch.setattr(source_publication, "_repository_is_trusted", lambda _: True)
     repo = _init_checkout(tmp_path)
     first = _nav_candidate(RAW_NAV, datetime(2026, 12, 4, 6, tzinfo=UTC))
-    first_path, _, _ = publish_snapshot(
-        first, repo=repo, registry=REGISTRY, lane="amfi_nav"
+    first_path, _, _ = publish_snapshot(first, repo=repo, registry=REGISTRY, lane="amfi_nav")
+    updated_raw = (
+        RAW_NAV.replace(
+            b"1001;;;Synthetic Large Fund;Regular Plan;Growth;10.5;03-Dec-2026",
+            b"1001;;;Synthetic Large Fund;Regular Plan;Growth;11.25;03-Dec-2026",
+        )
+        + b"1003;;;Synthetic New Fund;Direct Plan;Growth;30.0;04-Dec-2026\n"
     )
-    updated_raw = RAW_NAV.replace(
-        b"1001;;;Synthetic Large Fund;Regular Plan;Growth;10.5;03-Dec-2026",
-        b"1001;;;Synthetic Large Fund;Regular Plan;Growth;11.25;03-Dec-2026",
-    ) + b"1003;;;Synthetic New Fund;Direct Plan;Growth;30.0;04-Dec-2026\n"
     second = _nav_candidate(updated_raw, datetime(2026, 12, 5, 6, tzinfo=UTC))
-    second_path, _, state = publish_snapshot(
-        second, repo=repo, registry=REGISTRY, lane="amfi_nav"
-    )
+    second_path, _, state = publish_snapshot(second, repo=repo, registry=REGISTRY, lane="amfi_nav")
     assert state == "published"
     assert second_path != first_path
     baseline = extracted.read_batch_directory(first_path, REGISTRY)
@@ -226,9 +220,9 @@ def test_snapshot_lane_skips_unchanged_daily_snapshot_and_stores_changed_entity(
     assert commit2 == commit1
     assert path2 == path1
 
-    raw_day5 = raw_day4.replace(
-        b"1002;;;Second Scheme", b"1002;;;Renamed Scheme"
-    ).replace(b"04-Dec-2026", b"05-Dec-2026")
+    raw_day5 = raw_day4.replace(b"1002;;;Second Scheme", b"1002;;;Renamed Scheme").replace(
+        b"04-Dec-2026", b"05-Dec-2026"
+    )
     fifth = _scheme_candidate(raw_day5, datetime(2026, 12, 5, 6, tzinfo=UTC))
     path3, _, state3 = publish_snapshot(
         fifth, repo=repo, registry=REGISTRY, lane="amfi_scheme_master"
@@ -251,9 +245,7 @@ def test_extracted_batch_rejects_tampered_gzip_and_manifest(
     monkeypatch.setattr(source_publication, "_repository_is_trusted", lambda _: True)
     repo = _init_checkout(tmp_path)
     first = _nav_candidate(RAW_NAV, datetime(2026, 12, 4, 6, tzinfo=UTC))
-    batch_path, _, _ = publish_snapshot(
-        first, repo=repo, registry=REGISTRY, lane="amfi_nav"
-    )
+    batch_path, _, _ = publish_snapshot(first, repo=repo, registry=REGISTRY, lane="amfi_nav")
     payload = batch_path / "observations.jsonl.gz"
     original = payload.read_bytes()
     payload.write_bytes(original[:-1] + bytes([original[-1] ^ 0xFF]))
