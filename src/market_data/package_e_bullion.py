@@ -841,7 +841,9 @@ def read_bullion_futures_chart(
     ``GC=F``/``SI=F`` symbol, ``currency="USD"``,
     ``instrumentType="FUTURE"`` and ``dataGranularity="1d"``. Null closes
     become explicit missing days; no close is forwarded, converted or
-    combined here.
+    combined here. A trailing same-day live quote appended by Yahoo on the
+    final requested exchange day is ignored in favor of the completed daily
+    bar; any other duplicate or ordering error fails closed.
     """
     symbol = _FUTURES_SYMBOL.get(metal) if type(metal) is str else None
     if (
@@ -870,15 +872,24 @@ def read_bullion_futures_chart(
     valued: list[tuple[date, datetime, str]] = []
     missing: list[date] = []
     previous: date | None = None
-    for stamp, close in zip(timestamps, closes, strict=True):
+    last = len(timestamps) - 1
+    for index, (stamp, close) in enumerate(zip(timestamps, closes, strict=True)):
         if type(stamp) is not int or not 0 <= stamp <= _TIMESTAMP_LIMIT:
             raise BullionError("BULLION_FUTURES_TIMESTAMP")
         instant = datetime.fromtimestamp(stamp, UTC)
         day = instant.astimezone(zone).date()
-        if (previous is not None and day <= previous) or not start <= day <= end:
+        if not start <= day <= end:
             raise BullionError("BULLION_FUTURES_DATE_SCOPE")
         if fetched_at is not None and instant > fetched_at:
             raise BullionError("BULLION_FUTURES_FETCH_TIME")
+        if previous is not None and day <= previous:
+            # Yahoo appends its live current-session quote on the same local
+            # day as the final completed daily bar while that session is still
+            # current. Keep the completed daily bar and ignore only that
+            # trailing duplicate; any other duplicate or ordering error fails.
+            if day == previous == end and index == last:
+                break
+            raise BullionError("BULLION_FUTURES_DATE_SCOPE")
         previous = day
         if close is None:
             missing.append(day)
