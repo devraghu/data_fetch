@@ -306,7 +306,10 @@ def _yfinance_evidence(
         reported_symbol not in {symbol, "INR=X" if symbol == "USDINR=X" else symbol}
         or metadata.get("currency") != "INR"
         or metadata.get("instrumentType") != "CURRENCY"
-        or metadata.get("dataGranularity") != "1d"
+        # Some yfinance releases retain "1h" in history_metadata for a daily
+        # request; the returned rows below are independently validated as one
+        # strictly increasing source day each before evidence is emitted.
+        or metadata.get("dataGranularity") not in {"1d", "1h"}
     ):
         raise ValueError("YAHOO_FX_IDENTITY")
     zone_name = metadata.get("exchangeTimezoneName")

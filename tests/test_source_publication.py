@@ -1055,6 +1055,41 @@ def test_yfinance_fx_collection_sleeps_two_seconds(
     assert candidate.manifest["partitions"][0]["observed_count"] == 1
 
 
+def test_yfinance_fx_accepts_daily_rows_with_legacy_granularity_label() -> None:
+    import pandas as pd
+    from market_data import package_e_yahoo_fx as fx
+
+    requested = DateRange(BENCHMARK_DAY, BENCHMARK_DAY)
+    frame = pd.DataFrame(
+        [
+            {
+                "Open": 100.0,
+                "High": 101.0,
+                "Low": 99.0,
+                "Close": 100.5,
+                "Adj Close": 100.5,
+                "Volume": 0,
+            }
+        ],
+        index=pd.DatetimeIndex([pd.Timestamp("2026-12-04", tz="Europe/London")]),
+    )
+    metadata = {
+        "symbol": "EURINR=X",
+        "currency": "INR",
+        "instrumentType": "CURRENCY",
+        "exchangeTimezoneName": "Europe/London",
+    }
+    fetched = datetime(2026, 12, 5, tzinfo=UTC)
+    raw = fx._yfinance_evidence(
+        frame, metadata | {"dataGranularity": "1h"}, "EURINR=X", requested, fetched
+    )
+    assert json.loads(raw)["rows"][0]["day"] == BENCHMARK_DAY.isoformat()
+    with pytest.raises(ValueError, match="YAHOO_FX_IDENTITY"):
+        fx._yfinance_evidence(
+            frame, metadata | {"dataGranularity": "1mo"}, "EURINR=X", requested, fetched
+        )
+
+
 def test_fx_default_collection_routes_to_yfinance(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
