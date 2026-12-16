@@ -2227,6 +2227,87 @@ def test_trendlyne_page_projection_drops_unapproved_nested_fields() -> None:
     assert b"security_pk" not in encode(page)
 
 
+def test_trendlyne_next_data_page_layout_projects_live_shape() -> None:
+    projections = trendlyne_projections()
+    discovery = next(item for item in projections if item["kind"] == "discovery")
+    page_payload = {
+        "mfobj": {
+            "pk": 1234,
+            "scheme_code": "1001",
+            "isin": "INF846K01859",
+            "netexpenseratio": "0.75",
+            "plans": [
+                {"pk": 1234, "isDirect": True},
+                {"pk": 1235, "isDirect": False},
+            ],
+            "internal_debug": "not-public",
+        },
+        "holdingDate": "30 Nov, 2026",
+        "opinfo": [
+            {
+                "items": [
+                    ["Manager", "Example Manager"],
+                    ["Exit Loads", "1% if redeemed within one year"],
+                    ["Min. Initial Purchase", "₹5,000"],
+                    ["Internal debug", "not-public"],
+                ]
+            }
+        ],
+        "holdings": [
+            [
+                "Equity",
+                {
+                    "tableHeaders": [
+                        {"name": "Value as of 30 Nov, 2026"},
+                        {"name": "% of Net Assets"},
+                        {"name": "Security Name"},
+                    ],
+                    "tableData": [
+                        [
+                            "1,234.50",
+                            "2.5",
+                            {"name": "Example Company", "security_pk": 9981},
+                        ]
+                    ],
+                },
+            ]
+        ],
+    }
+    raw = (
+        "<!doctype html><html><body>"
+        '<script id="__NEXT_DATA__" type="application/json">'
+        + json.dumps({"props": {"pageProps": {"page": page_payload}}})
+        + "</script></body></html>"
+    ).encode()
+    page = trendlyne_page_projection(
+        raw,
+        source_url=TRENDLYNE_SCHEME_URL,
+        seed=discovery["schemes"][0],
+        discovery=discovery,
+        fetched_at=TRENDLYNE_FETCHED_AT,
+    )
+    assert page["mfobj"] == {
+        "pk": 1234,
+        "scheme_code": "1001",
+        "isin": "INF846K01859",
+        "netexpenseratio": "0.75",
+        "plan": "Direct",
+        "option": None,
+    }
+    assert page["holding_date"] == "30 Nov, 2026"
+    assert page["opinfo"] == [
+        {
+            "items": [
+                ["Manager", "Example Manager"],
+                ["Exit Loads", "1% if redeemed within one year"],
+                ["Min. Initial Purchase", "₹5,000"],
+            ]
+        }
+    ]
+    assert b"not-public" not in encode(page)
+    assert b"security_pk" not in encode(page)
+
+
 def test_trendlyne_ter_without_a_plan_is_not_normalized() -> None:
     projections = trendlyne_projections()
     page = next(item for item in projections if item["kind"] == "scheme_page")
@@ -2256,6 +2337,28 @@ def test_trendlyne_holdings_use_source_month_and_summary_basis() -> None:
     with pytest.raises(SourcePublicationError, match="SOURCE_LANE_LOCAL_ONLY"):
         public_candidate(candidate, lane="trendlyne_holdings", registry=REGISTRY)
     assert all(member["content_type"] != "text/html" for member in candidate.manifest["members"])
+
+
+def test_trendlyne_holdings_weight_ignores_month_change_percent_header() -> None:
+    projections = trendlyne_projections()
+    page = next(item for item in projections if item["kind"] == "scheme_page")
+    table = page["holdings"][0][1]
+    table["tableHeaders"] = [
+        {"name": "Value as of 30 Nov, 2026"},
+        {"name": "% of Total Holding"},
+        {"name": "Security Name"},
+        {"name": "Month Change in Shares %"},
+    ]
+    table["tableData"] = [["1,234.50", "2.5", {"name": "Example Company"}, "1.0"]]
+    candidate = build_test_trendlyne_candidate(
+        "trendlyne_holdings",
+        DateRange(date(2026, 11, 1), date(2026, 11, 30)),
+        projections,
+    )
+    rows = rows_from_jsonl(candidate.members[NORMALIZED_MEMBER])
+    assert len(rows) == 1
+    assert rows[0]["values"]["value"] == "1234.50"
+    assert rows[0]["values"]["weight_percent"] == "2.5"
 
 
 def test_trendlyne_holdings_page_date_fallback_is_reported() -> None:

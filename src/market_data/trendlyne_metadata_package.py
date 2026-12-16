@@ -275,6 +275,22 @@ def _source_isin(value: object) -> str | None:
     return clean
 
 
+def _mfobj_plan(value: Mapping[str, object]) -> str | None:
+    plan = _text(value.get("plan"))
+    if plan is not None:
+        return plan
+    plans = value.get("plans")
+    pk = value.get("pk")
+    if not isinstance(plans, list) or type(pk) is not int:
+        return None
+    matches = [
+        item for item in plans if isinstance(item, Mapping) and item.get("pk") == pk
+    ]
+    if len(matches) != 1 or type(matches[0].get("isDirect")) is not bool:
+        return None
+    return "Direct" if matches[0]["isDirect"] else "Regular"
+
+
 def _sanitize_mfobj(value: Mapping[str, object]) -> dict[str, object]:
     pk = value.get("pk")
     if pk is not None and type(pk) is not int:
@@ -286,7 +302,7 @@ def _sanitize_mfobj(value: Mapping[str, object]) -> dict[str, object]:
         "scheme_code": str(scheme_code) if scheme_code is not None else None,
         "isin": isin,
         "netexpenseratio": _source_scalar(value.get("netexpenseratio")),
-        "plan": _text(value.get("plan")),
+        "plan": _mfobj_plan(value),
         "option": _text(value.get("option")),
     }
 
@@ -374,6 +390,87 @@ def _sanitize_holdings(value: object) -> list[object]:
             ]
         )
     return result
+
+
+class _NextDataParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.scripts: list[tuple[dict[str, str | None], str]] = []
+        self._attrs: dict[str, str | None] | None = None
+        self._data: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag.lower() != "script" or self._attrs is not None:
+            return
+        attributes = {key.lower(): value for key, value in attrs}
+        if attributes.get("id") == "__NEXT_DATA__":
+            self._attrs = attributes
+            self._data = []
+
+    def handle_data(self, data: str) -> None:
+        if self._attrs is not None:
+            self._data.append(data)
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag.lower() != "script" or self._attrs is None:
+            return
+        self.scripts.append((self._attrs, "".join(self._data)))
+        self._attrs = None
+        self._data = []
+
+
+def _next_page_state(html_text: str) -> dict[str, object] | None:
+    parser = _NextDataParser()
+    try:
+        parser.feed(html_text)
+        parser.close()
+    except ValueError:
+        raise CollectorError("TRENDLYNE_SCHEME_PAGE_SCHEMA") from None
+    if not parser.scripts:
+        return None
+    if len(parser.scripts) != 1 or parser.scripts[0][0].get("type") != "application/json":
+        raise CollectorError("TRENDLYNE_SCHEME_PAGE_SCHEMA")
+    text = parser.scripts[0][1]
+    if not text.strip():
+        raise CollectorError("TRENDLYNE_SCHEME_PAGE_SCHEMA")
+    try:
+        payload = contract.strict_json(text, parse_float=Decimal)
+        page = payload["props"]["pageProps"]["page"]
+    except (ValueError, TypeError, KeyError, RecursionError):
+        raise CollectorError("TRENDLYNE_SCHEME_PAGE_SCHEMA") from None
+    if not isinstance(payload, dict) or not isinstance(page, dict):
+        raise CollectorError("TRENDLYNE_SCHEME_PAGE_SCHEMA")
+    return page
+
+
+def _page_source_fields(
+    html_text: str,
+) -> tuple[dict[str, object], list[object], list[object], object]:
+    state = _next_page_state(html_text)
+    if state is not None:
+        raw_mfobj = state.get("mfobj")
+        raw_opinfo = state.get("opinfo")
+        raw_holdings = state.get("holdings")
+        raw_holding_date = state.get("holdingDate")
+        if (
+            not isinstance(raw_mfobj, dict)
+            or not isinstance(raw_opinfo, list)
+            or not isinstance(raw_holdings, list)
+            or not (raw_holding_date is None or isinstance(raw_holding_date, str))
+        ):
+            raise CollectorError("TRENDLYNE_SCHEME_PAGE_SCHEMA")
+        return raw_mfobj, raw_opinfo, raw_holdings, raw_holding_date
+    raw_mfobj = _json_attribute(html_text, "data-mfobj", default=None)
+    raw_opinfo = _json_attribute(html_text, "data-opinfo", default=[])
+    raw_holdings = _json_attribute(html_text, "data-holdings", default=[])
+    raw_holding_date = _attribute(html_text, "data-holdingdate")
+    if (
+        not isinstance(raw_mfobj, dict)
+        or not isinstance(raw_opinfo, list)
+        or not isinstance(raw_holdings, list)
+    ):
+        raise CollectorError("TRENDLYNE_SCHEME_PAGE_SCHEMA")
+    return raw_mfobj, raw_opinfo, raw_holdings, raw_holding_date
 
 
 class _AnchorParser(HTMLParser):
@@ -560,19 +657,12 @@ def trendlyne_page_projection(
     ):
         raise CollectorError("TRENDLYNE_SCHEME_PAGE_URL")
 
-    raw_mfobj = _json_attribute(html_text, "data-mfobj", default=None)
-    raw_opinfo = _json_attribute(html_text, "data-opinfo", default=[])
-    raw_holdings = _json_attribute(html_text, "data-holdings", default=[])
-    if (
-        not isinstance(raw_mfobj, dict)
-        or not isinstance(raw_opinfo, list)
-        or not isinstance(raw_holdings, list)
-    ):
-        raise CollectorError("TRENDLYNE_SCHEME_PAGE_SCHEMA")
+    raw_mfobj, raw_opinfo, raw_holdings, raw_holding_date = _page_source_fields(
+        html_text
+    )
     mfobj = _sanitize_mfobj(raw_mfobj)
     opinfo = _sanitize_opinfo(raw_opinfo)
     holdings = _sanitize_holdings(raw_holdings)
-    raw_holding_date = _attribute(html_text, "data-holdingdate")
     holding_date = _text(raw_holding_date, limit=120)
     page_code = mfobj.get("scheme_code")
     seed_code = seed.get("scheme_code")
@@ -1250,7 +1340,10 @@ def _holding_rows(
                 weight_raw, _ = _number_from_row(
                     headers,
                     row,
-                    lambda name: "%" in name or "total holding" in name,
+                    lambda name: (
+                        "total holding" in name or "net assets" in name
+                    )
+                    and "change" not in name,
                 )
                 quantity_raw, _ = _number_from_row(
                     headers, row, lambda name: name.strip() == "quantity"
@@ -1684,8 +1777,7 @@ def _validate_page_response(path: Path) -> None:
         text = raw.decode("utf-8-sig")
     except UnicodeDecodeError:
         raise ValueError("TRENDLYNE_SCHEME_PAGE_ENCODING") from None
-    if _json_attribute(text, "data-mfobj", default=None) is None:
-        raise ValueError("TRENDLYNE_SCHEME_PAGE_SCHEMA")
+    _page_source_fields(text)
 
 
 def _validate_amc_index(path: Path) -> None:
