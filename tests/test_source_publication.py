@@ -1568,6 +1568,7 @@ def test_rbi_sgb_master_publishes_sanitized_rbi_notification_projections(
     assert "subscription_period=Dec 18-22, 2023" in by_date["2023-12-28"]["values"]["terms"]
     assert "tranche=2020-21 Series V" in by_date["2020-08-11"]["values"]["terms"]
     assert "subscription_period=August 3-7, 2020" in by_date["2020-08-11"]["values"]["terms"]
+    assert all("source page SHA-256" not in row["values"]["terms"] for row in rows)
 
     index_projection = json.loads(candidate.members["raw/rbi_sgb_notification_index.json"])
     assert [entry["document_id"] for entry in index_projection["entries"]] == [

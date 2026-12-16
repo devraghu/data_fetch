@@ -417,23 +417,11 @@ def _rows_from_projections(
                 continue
             row["acquisition_route"] = "github"
             row["fetched_at"] = fetched
-            row["values"]["terms"] = (
-                f"{row['values']['terms']}; source page SHA-256 "
-                f"{_read_notification_projection_source_digest(projection)}"
-            )
             contract.observation(row, registry)
             rows.append(row)
     if not rows:
         raise CollectorError("RBI_SGB_MASTER_NO_ROWS_IN_WINDOW")
     return rows
-
-
-def _read_notification_projection_source_digest(payload: bytes) -> str:
-    document = _strict_document(payload, "RBI_SGB_MASTER_NOTIFICATION_PROJECTION")
-    source = document.get("source")
-    if not isinstance(source, dict) or not isinstance(source.get("source_sha256"), str):
-        raise CollectorError("RBI_SGB_MASTER_NOTIFICATION_PROJECTION")
-    return source["source_sha256"]
 
 
 def _notification_review_errors(

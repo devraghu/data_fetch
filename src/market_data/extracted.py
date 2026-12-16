@@ -158,11 +158,24 @@ def observation_storage_key(row: Mapping[str, Any]) -> tuple[str, ...]:
 
 def stable_row_view(row: Mapping[str, Any]) -> dict[str, Any]:
     """Semantic row body for equality: ignore receipt time, raw hash and capture date."""
-    result = {
-        key: value
-        for key, value in row.items()
-        if key not in {"fetched_at", "evidence", "revision", "revision_status"}
-    }
+    def clean(value: Any) -> Any:
+        if isinstance(value, dict):
+            return {
+                key: clean(item)
+                for key, item in value.items()
+                if key not in {"fetched_at", "evidence", "recorded_at"}
+            }
+        if isinstance(value, list):
+            return [clean(item) for item in value]
+        return value
+
+    result = clean(
+        {
+            key: value
+            for key, value in row.items()
+            if key not in {"fetched_at", "evidence", "revision", "revision_status"}
+        }
+    )
     if row.get("frequency") == _SNAPSHOT_FREQUENCY:
         result.pop("observed", None)
     return result
